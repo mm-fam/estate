@@ -118,45 +118,6 @@
     return tab ? tab.rows.filter(function (r) { return r.cells[statusCol] === 'New'; }).length : 0;
   }
 
-  /* ---------- One-tap feedback, at the foot of each screen ---------- */
-  function feedbackBar(where) {
-    var box = el('div', { class: 'fb' });
-    function thanks() {
-      box.replaceChildren(el('div', { class: 'muted', text: 'Thanks, ' + first() + '. Mike will see it.' }));
-    }
-    function send(reaction, idea, btn) {
-      if (btn) btn.disabled = true;
-      call('sendFeedback', [{ where: where, reaction: reaction, idea: idea || '' }], thanks, function (m) {
-        if (btn) btn.disabled = false;
-        box.appendChild(el('div', { class: 'err', text: m }));
-      });
-    }
-    function draw() {
-      box.replaceChildren(
-        el('div', { class: 'muted', text: 'How is this page working for you?' }),
-        el('div', { class: 'chips' }, [
-          el('button', { class: 'chip', type: 'button', text: '👍 Helpful', onclick: function (e) { send('helpful', '', e.target); } }),
-          el('button', { class: 'chip', type: 'button', text: '😕 Confusing', onclick: function (e) { send('confusing', '', e.target); } }),
-          el('button', { class: 'chip', type: 'button', text: '🧩 Something is missing', onclick: function (e) { send('missing', '', e.target); } }),
-          el('button', { class: 'chip', type: 'button', text: '💡 I have an idea', onclick: ideaBox })
-        ]));
-    }
-    function ideaBox() {
-      var t = el('textarea', { placeholder: 'Your idea, in a few words' });
-      var b = el('button', { class: 'btn', text: 'Send idea' });
-      b.addEventListener('click', function () {
-        if (!t.value.trim()) return;
-        if (looksLikeFullNumber('idea', t.value)) { box.appendChild(el('div', { class: 'err', text: 'Please leave out full account or ID numbers.' })); return; }
-        send('idea', t.value, b);
-      });
-      box.replaceChildren(el('div', { class: 'muted', text: 'What would make Murello Estate better?' }), t,
-        el('div', { class: 'row' }, [b, el('button', { class: 'btn ghost', text: 'Never mind', onclick: draw })]));
-      t.focus();
-    }
-    draw();
-    return box;
-  }
-
   /* ---------- Sign in with an emailed code ---------- */
   function signIn(msg) {
     HUB = null;
@@ -218,7 +179,7 @@
     return (h < 12 ? 'Good morning, ' : h < 17 ? 'Good afternoon, ' : 'Good evening, ') + n;
   }
   function adminBadgeCount() {
-    return newCount(HUB.inbox, 6) + newCount(HUB.feedback, 5) + newCount(HUB.uploads, 6);
+    return newCount(HUB.inbox, 6) + newCount(HUB.uploads, 6);
   }
 
   var TOPIC_NOTES = {
@@ -262,7 +223,6 @@
       ]));
     });
     app.appendChild(grid);
-    app.appendChild(feedbackBar('Home'));
   }
 
   function itemCard(t, r) {
@@ -289,7 +249,6 @@
       el('button', { class: 'btn', text: '＋ Add to ' + t.name, onclick: function () { pickTopic(t.name); } }),
       HUB.canUpload ? el('button', { class: 'btn ghost', text: '📷 Send a photo', onclick: function () { photo(t.name); } }) : null
     ]));
-    app.appendChild(feedbackBar(t.name));
   }
 
   function results(q) {
@@ -311,7 +270,6 @@
       app.appendChild(el('p', { class: 'muted', text: 'Nothing matched yet.' }));
       app.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn', text: 'Ask the family instead', onclick: function () { questions('General', q); } })]));
     }
-    app.appendChild(feedbackBar('Search'));
   }
 
   /* ---------- Send a photo or a file ---------- */
@@ -420,7 +378,6 @@
       })();
     });
 
-    app.appendChild(feedbackBar('Send a photo'));
   }
 
   function photoSent(n) {
@@ -699,7 +656,6 @@
       el('button', { class: 'tile big primary', onclick: addStart }, [el('div', { text: '＋ Add something else' })]),
       el('button', { class: 'tile big', onclick: function () { load(home); } }, [el('div', { text: 'Home' })])
     ]));
-    app.appendChild(feedbackBar('Add something'));
   }
 
   /* ---------- Questions ---------- */
@@ -761,7 +717,6 @@
       }
       app.appendChild(card);
     });
-    app.appendChild(feedbackBar('Questions'));
   }
 
   /* ---------- Control panel (admin only; the server refuses these calls for anyone else) ---------- */
@@ -774,15 +729,13 @@
     var health = el('div', { class: 'card' }, [el('h3', { text: 'Is everything working?' }), el('div', { class: 'muted', text: 'Checking…' })]);
     app.appendChild(health);
 
-    var newInbox = newCount(HUB.inbox, 6), newFb = newCount(HUB.feedback, 5), newUp = newCount(HUB.uploads, 6);
+    var newInbox = newCount(HUB.inbox, 6), newUp = newCount(HUB.uploads, 6);
     app.appendChild(el('h3', { class: 'section', text: 'To look at' }));
     var look = el('div', { class: 'grid three' }, [
       el('button', { class: 'tile big' + (newInbox ? ' alert' : ''), onclick: inbox }, [
         el('div', { text: 'Inbox' }), el('div', { class: 'n', text: newInbox ? newInbox + ' new to file' : 'Nothing waiting' })]),
       HUB.uploads ? el('button', { class: 'tile big' + (newUp ? ' alert' : ''), onclick: uploadsList }, [
-        el('div', { text: 'Photos and files' }), el('div', { class: 'n', text: newUp ? newUp + ' new' : 'Nothing new' })]) : null,
-      el('button', { class: 'tile big' + (newFb ? ' alert' : ''), onclick: feedbackList }, [
-        el('div', { text: 'Feedback' }), el('div', { class: 'n', text: newFb ? newFb + ' new' : 'Nothing new' })])
+        el('div', { text: 'Photos and files' }), el('div', { class: 'n', text: newUp ? newUp + ' new' : 'Nothing new' })]) : null
     ]);
     app.appendChild(look);
 
@@ -962,34 +915,6 @@
     }
   }
 
-  function feedbackList() {
-    clear();
-    app.appendChild(back(panel));
-    app.appendChild(el('h2', { text: 'Feedback' }));
-    var all = (HUB.feedback ? HUB.feedback.rows.slice() : []).reverse();
-    var fresh = all.filter(function (r) { return r.cells[5] === 'New'; });
-    var seen = all.filter(function (r) { return r.cells[5] !== 'New'; }).slice(0, 20);
-    if (!all.length) app.appendChild(el('p', { class: 'muted', text: 'No feedback yet. It shows up here when someone taps a reaction or sends an idea.' }));
-    function card(r, isNew) {
-      var c = r.cells;
-      var kids = [
-        el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[2] || '') + ' · ' + (c[0] || '')]),
-        el('h3', { text: c[3] || '' })
-      ];
-      if (c[4]) kids.push(el('div', { class: 'kv', text: c[4] }));
-      if (isNew) {
-        var b = el('button', { class: 'btn ghost small', text: 'Got it' });
-        b.addEventListener('click', function () { b.disabled = true; call('markFeedback', [r.row], function () { load(feedbackList); }); });
-        kids.push(el('div', { class: 'row' }, [b]));
-      }
-      return el('div', { class: 'card' + (isNew ? '' : ' dim') }, kids);
-    }
-    fresh.forEach(function (r) { app.appendChild(card(r, true)); });
-    if (seen.length) {
-      app.appendChild(el('h3', { class: 'section', text: 'Seen' }));
-      seen.forEach(function (r) { app.appendChild(card(r, false)); });
-    }
-  }
 
   document.getElementById('home').addEventListener('click', function () { if (HUB) load(home); });
   document.getElementById('out').addEventListener('click', function () {
