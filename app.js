@@ -217,12 +217,6 @@
     var h = new Date().getHours();
     return (h < 12 ? 'Good morning, ' : h < 17 ? 'Good afternoon, ' : 'Good evening, ') + n;
   }
-  function blurb() {
-    var r = HUB.user.role;
-    if (r === 'Parent') return 'Thank you for building this with us. Whenever something comes to mind, tap Add something or send a photo.';
-    if (r === 'Admin') return 'Everything in one place. Your control panel is below.';
-    return 'Everything Dad and Mom want us to know, in one place. No full account numbers or passwords live here.';
-  }
   function adminBadgeCount() {
     return newCount(HUB.inbox, 6) + newCount(HUB.feedback, 5) + newCount(HUB.uploads, 6);
   }
@@ -243,30 +237,23 @@
     var openQ = HUB.questions ? HUB.questions.rows.filter(function (r) { return r.cells[4] !== 'Answered'; }).length : 0;
     var search = el('input', { type: 'search', placeholder: 'Search everything' });
     search.addEventListener('keydown', function (e) { if (e.key === 'Enter' && search.value.trim()) results(search.value.trim()); });
-    app.appendChild(el('div', { class: 'card welcome' }, [
-      el('h2', { text: greeting() }),
-      el('p', { class: 'muted', text: blurb() }),
-      search
-    ]));
+    var welcome = el('div', { class: 'card welcome' }, [el('h2', { text: greeting() }), search]);
+    app.appendChild(welcome);
     JUST_SIGNED_IN = null;
 
-    var actions = el('div', { class: 'grid two' });
-    if (HUB.canUpload) {
-      actions.appendChild(el('button', { class: 'tile big primary', onclick: function () { photo(); } }, [
-        el('div', { text: '📷 Send a photo' }), el('div', { class: 'n', text: 'A page, a statement, anything' })]));
-    }
-    actions.appendChild(el('button', { class: 'tile big' + (HUB.canUpload ? '' : ' primary'), onclick: function () { addStart(); } }, [
-      el('div', { text: '＋ Add something' }), el('div', { class: 'n', text: 'Tap through, little typing' })]));
-    actions.appendChild(el('button', { class: 'tile big', onclick: function () { questions(); } }, [
-      el('div', { text: '? Questions' }), el('div', { class: 'n', text: openQ ? openQ + ' open' : 'Ask the family' })]));
+    // Contents come first. Adding, asking and the panel are a small row of buttons.
+    var quick = el('div', { class: 'quick' });
+    if (HUB.canUpload) quick.appendChild(el('button', { class: 'pill', onclick: function () { photo(); } }, ['📷 Send a photo']));
+    quick.appendChild(el('button', { class: 'pill', onclick: function () { addStart(); } }, ['＋ Add']));
+    quick.appendChild(el('button', { class: 'pill', onclick: function () { questions(); } }, ['? Ask',
+      openQ ? el('span', { class: 'count', text: String(openQ) }) : null]));
     if (HUB.isAdmin) {
       var n = adminBadgeCount();
-      actions.appendChild(el('button', { class: 'tile big admin', onclick: panel }, [
-        el('div', { text: '⚙ Control panel' }), el('div', { class: 'n', text: n ? n + ' new to look at' : 'Only you see this' })]));
+      quick.appendChild(el('button', { class: 'pill admin', onclick: panel }, ['⚙ Panel',
+        n ? el('span', { class: 'count alert', text: String(n) }) : null]));
     }
-    app.appendChild(actions);
+    welcome.appendChild(quick);
 
-    app.appendChild(el('h3', { class: 'section', text: 'Browse' }));
     var grid = el('div', { class: 'grid' });
     HUB.topics.forEach(function (t) {
       grid.appendChild(el('button', { class: 'tile', onclick: function () { topic(t.name); } }, [

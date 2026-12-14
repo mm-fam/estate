@@ -70,3 +70,12 @@
   .pick { position:relative; }
   .thumb { width:84px; height:84px; object-fit:cover; border-radius:10px; border:1px solid var(--line); background:#fff; display:flex; align-items:center; justify-content:center; font-weight:600; color:var(--muted); }
   .pick .x { position:absolute; top:-8px; right:-8px; width:26px; height:26px; border-radius:50%; border:0; background:var(--ink); color:#fff; cursor:pointer; font-size:16px; line-height:26px; padding:0; }
+
+/* Home: contents first, a small row of actions under the search */
+.welcome h2 { margin-bottom:10px; }
+.quick { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.pill { display:inline-flex; align-items:center; gap:6px; background:var(--bg, #f4f5f7); border:1px solid var(--line); border-radius:999px; padding:7px 13px; font:inherit; font-size:14px; color:inherit; cursor:pointer; }
+.pill:hover, .pill:focus { border-color:var(--accent); }
+.pill.admin { border-style:dashed; }
+.pill .count { background:var(--accent); color:#fff; border-radius:999px; font-size:12px; line-height:1; padding:3px 7px; }
+.pill .count.alert { background:var(--warn); }
