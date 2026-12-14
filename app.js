@@ -1,25 +1,13 @@
 (function () {
   'use strict';
   // Everything from the sheet is shown with textContent, never as HTML.
+  // The server checks the session and the person's role on every call; hiding a button here is
+  // only for tidiness, never the protection.
   var HUB = null;
+  var JUST_SIGNED_IN = null;   // { first: bool } right after a sign-in, for the welcome line
   var app = document.getElementById('app');
 
-  var HINTS = {
-    'Title held by': "Dad, Mom, or the trust's name",
-    'Where the original is': "For example: the attorney's office, the safe at home",
-    'Where the policy is': "For example: the file cabinet, with the agent",
-    'Where keys are kept': 'Where, not the alarm code',
-    'Last 4 digits': 'Only the last 4 digits, never the full number',
-    'Payout rules': 'When money can be paid out, and to whom',
-    'How the family gets access': 'Who to ask or where to look. No passwords.',
-    'Property tax due dates': 'For example: April 30 and October 31',
-    'Estimated value': 'A rough number is fine, with a date in the next box',
-    'Value': 'A rough number is fine, with a date in the next box',
-    'Balance': 'A rough number is fine, with a date in the next box',
-    'Coverage amount': 'The amount the policy pays out'
-  };
-  var LONG = /notes|wishes|payout|what it holds|access/i;
-
+  /* ---------- small helpers ---------- */
   function el(tag, attrs, kids) {
     var e = document.createElement(tag);
     attrs = attrs || {};
@@ -33,13 +21,27 @@
     return e;
   }
   function clear() { app.replaceChildren(); window.scrollTo(0, 0); }
-  function showError(msg) { clear(); app.appendChild(el('div', { class: 'err', text: msg })); }
-  // The session token lives only on this device. The server checks it on every call.
   var TOKEN_KEY = 'murelloEstateToken';
   function getToken() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } }
   function setToken(t) { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {} }
   function errText(e) { return e && e.message ? e.message : String(e); }
   function isAuthError(msg) { return msg.indexOf('AUTH: ') >= 0; }
+  function first() { return HUB ? HUB.user.firstName : ''; }
+  function today() {
+    var d = new Date();
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  function ago(ms) {
+    if (!ms) return '';
+    var m = Math.round((Date.now() - ms) / 60000);
+    if (m < 2) return 'just now';
+    if (m < 60) return m + ' minutes ago';
+    var h = Math.round(m / 60);
+    if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago');
+    var d = Math.round(h / 24);
+    if (d < 14) return d + (d === 1 ? ' day ago' : ' days ago');
+    return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  }
 
   // Every call is a POST to the backend. text/plain keeps it a "simple" request (no CORS preflight),
   // and the token rides in the body, never in the address.
@@ -59,11 +61,11 @@
     });
   }
   // Data calls: the token goes first, always.
-  function call(fn, args, ok) {
+  function call(fn, args, ok, fail) {
     api(fn, [getToken()].concat(args || [])).then(ok, function (e) {
       var msg = errText(e);
       if (isAuthError(msg)) { setToken(''); return signIn(msg.slice(msg.indexOf('AUTH: ') + 6)); }
-      alertBox(msg);
+      if (fail) fail(msg); else alertBox(msg);
     });
   }
   // Sign-in calls: no token.
@@ -74,7 +76,7 @@
     var old = document.getElementById('errbox'); if (old) old.remove();
     var b = el('div', { class: 'err', id: 'errbox', text: msg });
     app.insertBefore(b, app.firstChild); window.scrollTo(0, 0);
-    document.querySelectorAll('button[disabled]').forEach(function (x) { x.disabled = false; });
+    document.querySelectorAll('button[disabled]').forEach(function (x) { if (!x.classList.contains('stay')) x.disabled = false; });
   }
   function looksLikeFullNumber(label, v) {
     if (/phone/i.test(label)) return false;
@@ -82,14 +84,77 @@
   }
   function topicByName(n) { return HUB.topics.filter(function (t) { return t.name === n; })[0]; }
   function back(fn) { return el('button', { class: 'back', text: '‹ Back', onclick: fn }); }
+  function topicNames() { return HUB.topics.map(function (t) { return t.name; }); }
+
+  // A row of tap-to-pick chips. multi: several can be on at once.
+  function chips(options, selected, multi, onChange) {
+    var sel = (selected || []).filter(Boolean);
+    var wrap = el('div', { class: 'chips' });
+    function draw() {
+      wrap.replaceChildren();
+      options.forEach(function (o) {
+        var on = sel.indexOf(o) >= 0;
+        wrap.appendChild(el('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on ? 'true' : 'false', text: o, onclick: function () {
+          if (multi) { if (on) sel.splice(sel.indexOf(o), 1); else sel.push(o); }
+          else sel = on ? [] : [o];
+          draw();
+          onChange(sel.slice());
+        } }));
+      });
+    }
+    draw();
+    return wrap;
+  }
 
   function load(then) {
     call('getHub', [], function (h) {
       HUB = h;
-      document.getElementById('who').textContent = h.user.name;
+      document.getElementById('who').textContent = h.user.firstName;
       document.getElementById('out').hidden = false;
       (then || home)();
     });
+  }
+  function newCount(tab, statusCol) {
+    return tab ? tab.rows.filter(function (r) { return r.cells[statusCol] === 'New'; }).length : 0;
+  }
+
+  /* ---------- One-tap feedback, at the foot of each screen ---------- */
+  function feedbackBar(where) {
+    var box = el('div', { class: 'fb' });
+    function thanks() {
+      box.replaceChildren(el('div', { class: 'muted', text: 'Thanks, ' + first() + '. Mike will see it.' }));
+    }
+    function send(reaction, idea, btn) {
+      if (btn) btn.disabled = true;
+      call('sendFeedback', [{ where: where, reaction: reaction, idea: idea || '' }], thanks, function (m) {
+        if (btn) btn.disabled = false;
+        box.appendChild(el('div', { class: 'err', text: m }));
+      });
+    }
+    function draw() {
+      box.replaceChildren(
+        el('div', { class: 'muted', text: 'How is this page working for you?' }),
+        el('div', { class: 'chips' }, [
+          el('button', { class: 'chip', type: 'button', text: '👍 Helpful', onclick: function (e) { send('helpful', '', e.target); } }),
+          el('button', { class: 'chip', type: 'button', text: '😕 Confusing', onclick: function (e) { send('confusing', '', e.target); } }),
+          el('button', { class: 'chip', type: 'button', text: '🧩 Something is missing', onclick: function (e) { send('missing', '', e.target); } }),
+          el('button', { class: 'chip', type: 'button', text: '💡 I have an idea', onclick: ideaBox })
+        ]));
+    }
+    function ideaBox() {
+      var t = el('textarea', { placeholder: 'Your idea, in a few words' });
+      var b = el('button', { class: 'btn', text: 'Send idea' });
+      b.addEventListener('click', function () {
+        if (!t.value.trim()) return;
+        if (looksLikeFullNumber('idea', t.value)) { box.appendChild(el('div', { class: 'err', text: 'Please leave out full account or ID numbers.' })); return; }
+        send('idea', t.value, b);
+      });
+      box.replaceChildren(el('div', { class: 'muted', text: 'What would make Murello Estate better?' }), t,
+        el('div', { class: 'row' }, [b, el('button', { class: 'btn ghost', text: 'Never mind', onclick: draw })]));
+      t.focus();
+    }
+    draw();
+    return box;
   }
 
   /* ---------- Sign in with an emailed code ---------- */
@@ -121,14 +186,21 @@
     clear();
     var code = el('input', { type: 'text', class: 'code', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', placeholder: '••••••' });
     var go = el('button', { class: 'btn', text: 'Sign in' });
+    var busy = false;
     function check() {
       var v = code.value.replace(/\D/g, '');
       if (v.length !== 6) return alertBox('Please enter the 6-digit code from the email.');
-      go.disabled = true;
-      callOpen('verifyCode', [email, v], function (res) { setToken(res.token); load(home); });
+      if (busy) return;
+      busy = true; go.disabled = true;
+      api('verifyCode', [email, v]).then(function (res) {
+        setToken(res.token);
+        JUST_SIGNED_IN = { first: !!res.first };
+        load(home);
+      }, function (e) { busy = false; alertBox(errText(e)); });
     }
     go.addEventListener('click', check);
     code.addEventListener('keydown', function (e) { if (e.key === 'Enter') check(); });
+    code.addEventListener('input', function () { if (code.value.replace(/\D/g, '').length === 6) check(); });
     app.appendChild(el('div', { class: 'card' }, [
       el('h2', { text: 'Check your email' }),
       el('p', { class: 'muted', text: said }),
@@ -139,40 +211,71 @@
   }
 
   /* ---------- Home ---------- */
+  function greeting() {
+    var n = first();
+    if (JUST_SIGNED_IN) return JUST_SIGNED_IN.first ? 'Welcome to Murello Estate, ' + n : 'Welcome back, ' + n;
+    var h = new Date().getHours();
+    return (h < 12 ? 'Good morning, ' : h < 17 ? 'Good afternoon, ' : 'Good evening, ') + n;
+  }
+  function blurb() {
+    var r = HUB.user.role;
+    if (r === 'Parent') return 'Thank you for building this with us. Whenever something comes to mind, tap Add something or send a photo.';
+    if (r === 'Admin') return 'Everything in one place. Your control panel is below.';
+    return 'Everything Dad and Mom want us to know, in one place. No full account numbers or passwords live here.';
+  }
+  function adminBadgeCount() {
+    return newCount(HUB.inbox, 6) + newCount(HUB.feedback, 5) + newCount(HUB.uploads, 6);
+  }
+
+  var TOPIC_NOTES = {
+    'People and roles': 'Who to call',
+    'Documents': 'Where the papers are',
+    'Homes': 'Deeds, keys, taxes',
+    'Trusts and funds': 'Trusts and education funds',
+    'Insurance': 'Policies and agents',
+    'Accounts and bills': 'Banks and what gets paid',
+    'Digital life': 'Phones, email, photos',
+    'Wishes': 'What Dad and Mom want'
+  };
+
   function home() {
     clear();
     var openQ = HUB.questions ? HUB.questions.rows.filter(function (r) { return r.cells[4] !== 'Answered'; }).length : 0;
     var search = el('input', { type: 'search', placeholder: 'Search everything' });
     search.addEventListener('keydown', function (e) { if (e.key === 'Enter' && search.value.trim()) results(search.value.trim()); });
-    app.appendChild(el('div', { class: 'card' }, [
-      el('h2', { text: 'Hi ' + HUB.user.name }),
-      el('p', { class: 'muted', text: 'Where everything is, and who to call. No full account numbers or passwords live here.' }),
+    app.appendChild(el('div', { class: 'card welcome' }, [
+      el('h2', { text: greeting() }),
+      el('p', { class: 'muted', text: blurb() }),
       search
     ]));
-    var actions = el('div', { class: 'row' }, [
-      el('button', { class: 'btn', text: 'Add something', onclick: function () { addStep1(); } }),
-      el('button', { class: 'btn ghost', text: 'Questions' + (openQ ? ' (' + openQ + ' open)' : ''), onclick: questions })
-    ]);
-    if (HUB.isAdmin && HUB.inbox) {
-      var n = HUB.inbox.rows.filter(function (r) { return r.cells[6] === 'New'; }).length;
-      actions.appendChild(el('button', { class: 'btn ghost', text: 'Inbox' + (n ? ' (' + n + ')' : ''), onclick: inbox }));
+    JUST_SIGNED_IN = null;
+
+    var actions = el('div', { class: 'grid two' });
+    if (HUB.canUpload) {
+      actions.appendChild(el('button', { class: 'tile big primary', onclick: function () { photo(); } }, [
+        el('div', { text: '📷 Send a photo' }), el('div', { class: 'n', text: 'A page, a statement, anything' })]));
     }
+    actions.appendChild(el('button', { class: 'tile big' + (HUB.canUpload ? '' : ' primary'), onclick: function () { addStart(); } }, [
+      el('div', { text: '＋ Add something' }), el('div', { class: 'n', text: 'Tap through, little typing' })]));
+    actions.appendChild(el('button', { class: 'tile big', onclick: function () { questions(); } }, [
+      el('div', { text: '? Questions' }), el('div', { class: 'n', text: openQ ? openQ + ' open' : 'Ask the family' })]));
     if (HUB.isAdmin) {
-      actions.appendChild(el('button', { class: 'btn ghost', text: 'Sign everyone out', onclick: function (e) {
-        if (!confirm('Sign out every device, including this one?')) return;
-        e.target.disabled = true;
-        call('signOutEveryone', [], function () { setToken(''); signIn('Everyone is signed out.'); });
-      } }));
+      var n = adminBadgeCount();
+      actions.appendChild(el('button', { class: 'tile big admin', onclick: panel }, [
+        el('div', { text: '⚙ Control panel' }), el('div', { class: 'n', text: n ? n + ' new to look at' : 'Only you see this' })]));
     }
     app.appendChild(actions);
+
+    app.appendChild(el('h3', { class: 'section', text: 'Browse' }));
     var grid = el('div', { class: 'grid' });
     HUB.topics.forEach(function (t) {
       grid.appendChild(el('button', { class: 'tile', onclick: function () { topic(t.name); } }, [
         el('div', { text: t.name }),
-        el('div', { class: 'n', text: t.rows.length + (t.rows.length === 1 ? ' item' : ' items') })
+        el('div', { class: 'n', text: (TOPIC_NOTES[t.name] ? TOPIC_NOTES[t.name] + ' · ' : '') + t.rows.length + (t.rows.length === 1 ? ' item' : ' items') })
       ]));
     });
     app.appendChild(grid);
+    app.appendChild(feedbackBar('Home'));
   }
 
   function itemCard(t, r) {
@@ -181,6 +284,10 @@
       if (i === 0 || !h || !String(r.cells[i] || '').trim()) return;
       kids.push(el('div', { class: 'kv' }, [el('b', { text: h + ': ' }), String(r.cells[i])]));
     });
+    kids.push(el('div', { class: 'row' }, [
+      el('button', { class: 'btn ghost small', text: 'Update this', onclick: function () { draft = newDraft(); draft.topic = t.name; pickItem(r.row); } }),
+      el('button', { class: 'btn ghost small', text: 'Ask about this', onclick: function () { questions(t.name, r.cells[0] || ''); } })
+    ]));
     return el('div', { class: 'card' }, kids);
   }
 
@@ -192,8 +299,10 @@
     if (!t.rows.length) app.appendChild(el('p', { class: 'muted', text: 'Nothing here yet.' }));
     t.rows.forEach(function (r) { app.appendChild(itemCard(t, r)); });
     app.appendChild(el('div', { class: 'row' }, [
-      el('button', { class: 'btn', text: 'Add or update in ' + t.name, onclick: function () { addStep2(t.name); } })
+      el('button', { class: 'btn', text: '＋ Add to ' + t.name, onclick: function () { pickTopic(t.name); } }),
+      HUB.canUpload ? el('button', { class: 'btn ghost', text: '📷 Send a photo', onclick: function () { photo(t.name); } }) : null
     ]));
+    app.appendChild(feedbackBar(t.name));
   }
 
   function results(q) {
@@ -211,128 +320,432 @@
         }
       });
     });
-    if (!hits) app.appendChild(el('p', { class: 'muted', text: 'Nothing matched. Try another word, or ask a question.' }));
+    if (!hits) {
+      app.appendChild(el('p', { class: 'muted', text: 'Nothing matched yet.' }));
+      app.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn', text: 'Ask the family instead', onclick: function () { questions('General', q); } })]));
+    }
+    app.appendChild(feedbackBar('Search'));
   }
 
-  /* ---------- Add something: a guided flow ---------- */
-  var draft = null;
+  /* ---------- Send a photo or a file ---------- */
+  var MAX_BYTES = 10 * 1024 * 1024;
+  var ACCEPT = 'image/*,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv';
 
-  function addStep1() {
+  // Phone photos are big. Shrink them to a sharp but small JPEG before sending; anything else goes as is.
+  function prepare(file) {
+    return new Promise(function (resolve) {
+      if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type) || !window.createImageBitmap) return resolve(file);
+      createImageBitmap(file).then(function (img) {
+        var max = 2400, s = Math.min(1, max / Math.max(img.width, img.height));
+        var c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(function (b) {
+          if (!b || b.size >= file.size) return resolve(file);
+          var name = String(file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+          resolve(new File([b], name, { type: 'image/jpeg' }));
+        }, 'image/jpeg', 0.85);
+      }, function () { resolve(file); });
+    });
+  }
+  function toBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result).split(',')[1] || ''); };
+      r.onerror = function () { reject(new Error('Could not read that file. Please try another.')); };
+      r.readAsDataURL(file);
+    });
+  }
+
+  function photo(preTopic) {
     clear();
-    draft = { topic: '', row: 0, fields: {}, urgent: false, note: '' };
     app.appendChild(back(home));
-    app.appendChild(el('div', { class: 'steps', text: 'Step 1 of 4' }));
-    app.appendChild(el('h2', { text: 'What is this about?' }));
-    var grid = el('div', { class: 'grid' });
-    HUB.topics.forEach(function (t) {
-      grid.appendChild(el('button', { class: 'tile', text: t.name, onclick: function () { addStep2(t.name); } }));
+    app.appendChild(el('h2', { text: 'Send a photo' }));
+    app.appendChild(el('p', { class: 'muted', text: 'Snap a page, a statement, a policy, a note on the fridge. Mike will read it and put it in the right place. PDFs and documents work too.' }));
+    var camera = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'gone' });
+    var library = el('input', { type: 'file', accept: ACCEPT, multiple: 'multiple', class: 'gone' });
+    var files = [];
+    var topicName = typeof preTopic === 'string' ? preTopic : '';
+    var noteVal = '';
+    var picked = el('div', { class: 'picked' });
+    var details = el('div', { class: 'gone' });
+    var sendBtn = el('button', { class: 'btn', text: 'Send to Mike' });
+
+    function addFiles(list) {
+      Array.prototype.slice.call(list || []).forEach(function (f) {
+        if (files.length >= 10) return;
+        if (f.size > 30 * 1024 * 1024) return alertBox(f.name + ' is too big. Please send files under 10 MB.');
+        files.push(f);
+      });
+      drawPicked();
+    }
+    function drawPicked() {
+      picked.replaceChildren();
+      files.forEach(function (f, i) {
+        var thumb = /^image\//.test(f.type) ? el('img', { class: 'thumb', alt: '' }) : el('div', { class: 'thumb doc', text: (String(f.name).split('.').pop() || 'file').toUpperCase().slice(0, 4) });
+        if (thumb.tagName === 'IMG') { thumb.src = URL.createObjectURL(f); }
+        picked.appendChild(el('div', { class: 'pick' }, [thumb,
+          el('button', { class: 'x', type: 'button', 'aria-label': 'Remove', text: '×', onclick: function () { files.splice(i, 1); drawPicked(); } })]));
+      });
+      details.className = files.length ? '' : 'gone';
+      sendBtn.textContent = files.length > 1 ? 'Send ' + files.length + ' to Mike' : 'Send to Mike';
+    }
+    camera.addEventListener('change', function () { addFiles(camera.files); camera.value = ''; });
+    library.addEventListener('change', function () { addFiles(library.files); library.value = ''; });
+
+    app.appendChild(el('div', { class: 'grid two' }, [
+      el('button', { class: 'tile big primary', onclick: function () { camera.click(); } }, [el('div', { text: '📷 Take a photo' })]),
+      el('button', { class: 'tile big', onclick: function () { library.click(); } }, [el('div', { text: '🖼 Choose photos or files' })])
+    ]));
+    app.appendChild(camera); app.appendChild(library);
+    app.appendChild(picked);
+
+    var note = el('input', { type: 'text', placeholder: 'A few words, if you like (optional)', maxlength: '200' });
+    note.addEventListener('input', function () { noteVal = note.value; });
+    details.appendChild(el('h3', { class: 'section', text: 'What is it about? (optional)' }));
+    details.appendChild(chips(topicNames().concat(['Not sure']), [topicName], false, function (sel) { topicName = sel[0] || ''; }));
+    details.appendChild(note);
+    details.appendChild(el('div', { class: 'row' }, [sendBtn]));
+    app.appendChild(details);
+
+    sendBtn.addEventListener('click', function () {
+      if (!files.length) return;
+      if (looksLikeFullNumber('note', noteVal)) return alertBox('Please leave full account or ID numbers out of the note. The photo itself is fine.');
+      sendBtn.disabled = true; sendBtn.classList.add('stay');
+      var i = 0, done = 0;
+      (function next() {
+        if (i >= files.length) return photoSent(done);
+        var f = files[i++];
+        sendBtn.textContent = files.length > 1 ? 'Sending ' + i + ' of ' + files.length + '…' : 'Sending…';
+        prepare(f).then(function (p) {
+          if (p.size > MAX_BYTES) throw new Error(f.name + ' is over 10 MB. Please send a smaller file.');
+          return toBase64(p).then(function (b64) {
+            return new Promise(function (resolve, reject) {
+              call('uploadFile', [{ name: p.name, type: p.type || 'application/octet-stream', data: b64,
+                topic: topicName === 'Not sure' ? '' : topicName, note: noteVal }], resolve, function (m) { reject(new Error(m)); });
+            });
+          });
+        }).then(function () { done++; next(); }, function (e) {
+          sendBtn.classList.remove('stay');
+          files = files.slice(i - 1); drawPicked();
+          alertBox((done ? done + ' sent. ' : '') + errText(e));
+        });
+      })();
     });
-    app.appendChild(grid);
+
+    app.appendChild(feedbackBar('Send a photo'));
   }
 
-  function addStep2(name) {
-    if (!draft || draft.topic !== name) draft = { topic: name, row: 0, fields: {}, urgent: false, note: '' };
-    draft.topic = name;
-    var t = topicByName(name);
-    if (!t.rows.length) { draft.row = 0; return addStep3(); }
+  function photoSent(n) {
     clear();
-    app.appendChild(back(addStep1));
-    app.appendChild(el('div', { class: 'steps', text: 'Step 2 of 4 · ' + name }));
-    app.appendChild(el('h2', { text: 'Is this something new, or an update?' }));
-    var grid = el('div', { class: 'grid' });
-    grid.appendChild(el('button', { class: 'tile', text: 'Something new', onclick: function () { draft.row = 0; draft.fields = {}; addStep3(); } }));
-    t.rows.forEach(function (r) {
-      grid.appendChild(el('button', { class: 'tile', onclick: function () { draft.row = r.row; draft.fields = {}; addStep3(); } }, [
-        el('div', { text: 'Update: ' + (r.cells[0] || 'row ' + r.row) })
-      ]));
-    });
-    app.appendChild(grid);
-  }
-
-  function addStep3() {
-    clear();
-    var t = topicByName(draft.topic);
-    var current = draft.row ? t.rows.filter(function (r) { return r.row === draft.row; })[0] : null;
-    app.appendChild(back(function () { addStep2(draft.topic); }));
-    app.appendChild(el('div', { class: 'steps', text: 'Step 3 of 4 · ' + draft.topic }));
-    app.appendChild(el('h2', { text: current ? 'What changed?' : 'Tell us about it' }));
-    app.appendChild(el('p', { class: 'muted', text: current ? 'Fill in only what changed. Leave the rest blank.' : 'Fill in what you know. Blanks are fine.' }));
-    var inputs = {};
-    t.headers.forEach(function (h, i) {
-      if (!h) return;
-      var lab = el('label', { class: 'f', text: h });
-      var input = LONG.test(h) ? el('textarea') : el('input', { type: 'text' });
-      if (current && current.cells[i]) input.setAttribute('placeholder', 'Now: ' + current.cells[i]);
-      input.value = draft.fields[h] || '';
-      inputs[h] = input;
-      app.appendChild(lab);
-      if (HINTS[h]) app.appendChild(el('div', { class: 'hint', text: HINTS[h] }));
-      app.appendChild(input);
-    });
-    app.appendChild(el('div', { class: 'row' }, [
-      el('button', { class: 'btn', text: 'Next', onclick: function () {
-        draft.fields = {};
-        for (var h in inputs) {
-          var v = inputs[h].value.trim();
-          if (!v) continue;
-          if (looksLikeFullNumber(h, v)) return alertBox('"' + h + '" looks like a full account or ID number. Please use the last 4 digits only.');
-          draft.fields[h] = v;
-        }
-        addStep4();
-      } })
+    app.appendChild(el('div', { class: 'notice big', text: 'Got it, thanks ' + first() + '! ' + (n > 1 ? n + ' files are' : 'It is') + ' safely with Mike, and he will take it from here.' }));
+    app.appendChild(el('div', { class: 'grid two' }, [
+      el('button', { class: 'tile big primary', onclick: function () { photo(); } }, [el('div', { text: '📷 Send another' })]),
+      el('button', { class: 'tile big', onclick: function () { load(home); } }, [el('div', { text: 'Home' })])
     ]));
   }
 
-  function addStep4() {
+  /* ---------- Add something: tap through, one question per screen ---------- */
+
+  // Tap-to-pick choices for the sheet's columns. Matched by column name, so new or renamed
+  // columns still work: anything without a match gets a plain box.
+  var OWNERS = ['Dad', 'Mom', 'Both', 'The trust'];
+  var PLACES = ['Safe at home', 'Safe deposit box', 'File cabinet', "Attorney's office", 'With the agent', 'With the accountant'];
+  var FIRST_COLUMN = {
+    'Documents': ['Will', 'Living trust', 'Power of attorney', 'Health care proxy', 'Living will', 'House deeds', 'Insurance policies', 'Tax returns', 'Birth and marriage certificates'],
+    'People and roles': ['Estate attorney', 'Accountant', 'Financial advisor', 'Insurance agent', 'Executor', 'Trustee', 'Doctor', 'Property manager', 'Neighbor with keys'],
+    'Wishes': ['Funeral and burial', 'Medical care', 'Who gets what', 'The homes', 'Pets', 'Letters to the family'],
+    'Digital life': ['Phone', 'Computer', 'Email', 'Photos', 'Password manager', 'Online banking']
+  };
+  function kindOf(topicName, header, index) {
+    var h = header.toLowerCase();
+    var people = (HUB.people || []).slice();
+    if (index === 0 && FIRST_COLUMN[topicName]) return { type: 'choice', options: FIRST_COLUMN[topicName] };
+    if (/as of$|date signed/.test(h)) return { type: 'date' };
+    if (/^(estimated value|value|balance|coverage amount)$/.test(h)) return { type: 'money' };
+    if (/last 4/.test(h)) return { type: 'last4' };
+    if (/phone/.test(h)) return { type: 'phone' };
+    if (/^email$/.test(h)) return { type: 'email' };
+    if (h === 'title held by' || h === 'insured' || h === 'owner') return { type: 'choice', options: OWNERS };
+    if (h === 'owner or joint') return { type: 'choice', options: ['Dad', 'Mom', 'Joint', 'The trust'] };
+    if (/^where/.test(h)) return { type: 'choice', options: PLACES };
+    if (h === 'scanned') return { type: 'choice', options: ['Yes', 'No', 'Not sure'], noOther: true };
+    if (h === 'who has a copy') return { type: 'choice', multi: true, options: people.concat(['Attorney', 'Accountant', 'Nobody yet']) };
+    if (/beneficiar/.test(h)) return { type: 'choice', multi: true, options: people.concat(['The grandkids', 'The trust', 'Not sure']) };
+    if (/trustee|backup person/.test(h)) return { type: 'choice', options: people.concat(['A bank', 'Attorney']) };
+    if (h === 'type' && topicName === 'Insurance') return { type: 'choice', options: ['Life', 'Long-term care', 'Home', 'Auto', 'Umbrella', 'Medicare supplement'] };
+    if (h === 'type' && topicName === 'Trusts and funds') return { type: 'choice', options: ['Revocable trust', 'Irrevocable trust', '529 education fund', 'Custodial account'] };
+    if (h === 'account type') return { type: 'choice', options: ['Checking', 'Savings', 'Brokerage', 'IRA', '401(k)', 'Annuity', 'Pension', 'Credit card', 'Mortgage'] };
+    if (h === 'premium due') return { type: 'choice', options: ['Monthly', 'Quarterly', 'Twice a year', 'Yearly', 'Paid up'] };
+    if (h === 'mortgage lender') return { type: 'choice', options: ['Paid off'] };
+    if (h === 'tenants or manager') return { type: 'choice', options: ['Nobody, family uses it'] };
+    if (/notes|wishes|payout|what it holds|access|utilities/.test(h)) return { type: 'long' };
+    return { type: 'text' };
+  }
+  var HINTS = {
+    'Last 4 digits': 'Only the last 4 digits, never the full number',
+    'Payout rules': 'When money can be paid out, and to whom',
+    'How the family gets access': 'Who to ask or where to look. No passwords.',
+    'Property tax due dates': 'For example: April 30 and October 31',
+    'Where keys are kept': 'Where, not the alarm code'
+  };
+
+  var draft = null;
+  function newDraft() { return { topic: '', row: 0, fields: {}, picks: [], steps: [], urgency: 'No', note: '' }; }
+
+  function addStart() {
     clear();
-    app.appendChild(back(addStep3));
-    app.appendChild(el('div', { class: 'steps', text: 'Step 4 of 4 · ' + draft.topic }));
-    app.appendChild(el('h2', { text: 'Anything else?' }));
-    var note = el('textarea', { placeholder: 'Anything Mike should know or do' });
-    note.value = draft.note || '';
-    var urgent = el('input', { type: 'checkbox', id: 'urg' });
-    urgent.checked = !!draft.urgent;
-    app.appendChild(note);
-    app.appendChild(el('p', {}, [urgent, el('label', { for: 'urg', text: ' This is urgent' })]));
+    draft = newDraft();
+    app.appendChild(back(home));
+    app.appendChild(el('h2', { text: 'What is it about?' }));
+    var grid = el('div', { class: 'grid' });
+    HUB.topics.forEach(function (t) {
+      grid.appendChild(el('button', { class: 'tile', onclick: function () { pickTopic(t.name); } }, [
+        el('div', { text: t.name }), el('div', { class: 'n', text: TOPIC_NOTES[t.name] || '' })]));
+    });
+    grid.appendChild(el('button', { class: 'tile', onclick: quickNote }, [
+      el('div', { text: 'Just a quick note' }), el('div', { class: 'n', text: 'Not sure where it goes' })]));
+    if (HUB.canUpload) {
+      grid.appendChild(el('button', { class: 'tile', onclick: function () { photo(); } }, [
+        el('div', { text: '📷 Send a photo instead' }), el('div', { class: 'n', text: 'Easiest for paperwork' })]));
+    }
+    app.appendChild(grid);
+  }
+
+  function pickTopic(name) {
+    draft = newDraft();
+    draft.topic = name;
+    var t = topicByName(name);
+    if (!t.rows.length) return pickItem(0);
+    clear();
+    app.appendChild(back(addStart));
+    app.appendChild(el('div', { class: 'steps', text: name }));
+    app.appendChild(el('h2', { text: 'Which one?' }));
+    var grid = el('div', { class: 'grid' });
+    grid.appendChild(el('button', { class: 'tile primary', onclick: function () { pickItem(0); } }, [el('div', { text: '＋ Something new' })]));
+    t.rows.forEach(function (r) {
+      grid.appendChild(el('button', { class: 'tile', onclick: function () { pickItem(r.row); } }, [el('div', { text: r.cells[0] || 'Row ' + r.row })]));
+    });
+    app.appendChild(grid);
+  }
+
+  function pickItem(row) {
+    draft.row = row;
+    draft.fields = {};
+    var t = topicByName(draft.topic);
+    var rest = t.headers.filter(function (h, i) { return h && i > 0; });
+    clear();
+    app.appendChild(back(function () { pickTopic(draft.topic); }));
+    app.appendChild(el('div', { class: 'steps', text: draft.topic + (row ? ' · ' + currentName() : ' · something new') }));
+    app.appendChild(el('h2', { text: row ? 'What changed?' : 'What do you know about it?' }));
+    app.appendChild(el('p', { class: 'muted', text: row ? 'Tap everything that changed.' : 'Tap everything you can tell us. First we will ask what it is called.' }));
+    draft.picks = [];
+    var next = el('button', { class: 'btn', text: 'Next' });
+    next.disabled = !!row;
+    app.appendChild(chips(rest, [], true, function (sel) { draft.picks = sel; next.disabled = row ? !sel.length : false; }));
+    next.addEventListener('click', function () {
+      var order = row ? [] : [t.headers[0]];
+      t.headers.forEach(function (h) { if (draft.picks.indexOf(h) >= 0) order.push(h); });
+      draft.steps = order;
+      askField(0);
+    });
+    app.appendChild(el('div', { class: 'row' }, [next]));
+  }
+
+  function currentName() {
+    var t = topicByName(draft.topic);
+    var r = t.rows.filter(function (x) { return x.row === draft.row; })[0];
+    return r ? (r.cells[0] || 'Row ' + r.row) : '';
+  }
+
+  function askField(i) {
+    if (i >= draft.steps.length) return finish();
+    var t = topicByName(draft.topic);
+    var h = draft.steps[i], idx = t.headers.indexOf(h);
+    var kind = kindOf(draft.topic, h, idx);
+    var current = draft.row ? (t.rows.filter(function (r) { return r.row === draft.row; })[0] || { cells: [] }).cells[idx] : '';
+    var value = draft.fields[h] || '';
+    clear();
+    app.appendChild(back(function () { if (i === 0) pickItem(draft.row); else askField(i - 1); }));
+    app.appendChild(el('div', { class: 'steps', text: draft.topic + ' · ' + (i + 1) + ' of ' + draft.steps.length }));
+    app.appendChild(el('h2', { text: h }));
+    if (current) app.appendChild(el('p', { class: 'muted', text: 'Now: ' + current }));
+    if (HINTS[h]) app.appendChild(el('div', { class: 'hint', text: HINTS[h] }));
+
+    var collect;
+    var focusMe = null;
+    function go() {
+      if (value && looksLikeFullNumber(h, value)) return alertBox('"' + h + '" looks like a full account or ID number. Please use the last 4 digits only.');
+      if (value) draft.fields[h] = value; else delete draft.fields[h];
+      askField(i + 1);
+    }
+
+    if (kind.type === 'choice') {
+      var parts = value ? value.split(', ') : [];
+      var picked = parts.filter(function (v) { return kind.options.indexOf(v) >= 0; });
+      var other = el('input', { type: 'text', placeholder: 'Something else? Type it here' });
+      other.value = parts.filter(function (v) { return kind.options.indexOf(v) < 0; }).join(', ');
+      collect = function () {
+        var o = other.value.trim();
+        value = kind.multi ? picked.concat(o ? [o] : []).join(', ') : (o || picked[0] || '');
+      };
+      app.appendChild(chips(kind.options, picked, !!kind.multi, function (sel) {
+        picked = sel;
+        if (!kind.multi && sel.length) { other.value = ''; collect(); go(); }   // one tap and on to the next
+      }));
+      if (!kind.noOther) app.appendChild(other);
+      if (kind.multi) app.appendChild(el('div', { class: 'hint', text: 'Tap all that apply.' }));
+    } else if (kind.type === 'date') {
+      var d = el('input', { type: 'date' });
+      d.value = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '';
+      app.appendChild(el('div', { class: 'chips' }, [el('button', { class: 'chip', type: 'button', text: 'Today', onclick: function () { d.value = today(); value = d.value; go(); } })]));
+      app.appendChild(d);
+      collect = function () { value = d.value; };
+    } else if (kind.type === 'money') {
+      var m = el('input', { type: 'text', inputmode: 'numeric', placeholder: '$0', class: 'money' });
+      m.value = value;
+      m.addEventListener('input', function () {
+        var digits = m.value.replace(/[^\d]/g, '').slice(0, 12);
+        m.value = digits ? '$' + Number(digits).toLocaleString('en-US') : '';
+      });
+      app.appendChild(m);
+      app.appendChild(el('div', { class: 'hint', text: "A rough number is fine. We will note today's date with it." }));
+      collect = function () { value = m.value; };
+      focusMe = m;
+    } else if (kind.type === 'last4') {
+      var l4 = el('input', { type: 'text', inputmode: 'numeric', maxlength: '4', placeholder: '1234', class: 'code' });
+      l4.value = value;
+      l4.addEventListener('input', function () { l4.value = l4.value.replace(/\D/g, '').slice(0, 4); });
+      app.appendChild(l4);
+      collect = function () { value = l4.value; };
+      focusMe = l4;
+    } else {
+      var box = kind.type === 'long' ? el('textarea') : el('input', { type: kind.type === 'phone' ? 'tel' : kind.type === 'email' ? 'email' : 'text' });
+      box.value = value;
+      app.appendChild(box);
+      collect = function () { value = box.value.trim(); };
+      focusMe = box;
+    }
+
+    app.appendChild(el('div', { class: 'row' }, [
+      el('button', { class: 'btn', text: i + 1 < draft.steps.length ? 'Next' : 'Review', onclick: function () { collect(); go(); } }),
+      el('button', { class: 'btn ghost', text: 'Skip', onclick: function () { value = ''; go(); } })
+    ]));
+    if (focusMe) focusMe.focus();
+  }
+
+  function addAsOfDates() {
+    var t = topicByName(draft.topic);
+    t.headers.forEach(function (h, i) {
+      if (!draft.fields[h] || kindOf(draft.topic, h, i).type !== 'money') return;
+      var asOf = t.headers[i + 1];
+      if (asOf && /as of$/i.test(asOf) && !draft.fields[asOf]) draft.fields[asOf] = today();
+    });
+  }
+
+  var URGENCY = { 'Just for the record': 'No', 'Soon': 'Soon', 'Urgent': 'Yes' };
+  function urgencyChips() {
+    var label = Object.keys(URGENCY).filter(function (k) { return URGENCY[k] === draft.urgency; })[0];
+    return chips(Object.keys(URGENCY), [label], false, function (sel) { draft.urgency = URGENCY[sel[0]] || 'No'; });
+  }
+  function noteToggle() {
+    var wrap = el('div');
+    var t = el('textarea', { placeholder: 'Anything Mike should know or do' });
+    t.value = draft.note || '';
+    t.addEventListener('input', function () { draft.note = t.value; });
+    if (draft.note) wrap.appendChild(t);
+    else wrap.appendChild(el('button', { class: 'btn ghost small', text: '＋ Add a note (optional)', onclick: function () { wrap.replaceChildren(t); t.focus(); } }));
+    return wrap;
+  }
+
+  function finish() {
+    addAsOfDates();
+    clear();
+    app.appendChild(back(function () { askField(Math.max(0, draft.steps.length - 1)); }));
+    app.appendChild(el('div', { class: 'steps', text: draft.topic + (draft.row ? ' · ' + currentName() : '') }));
+    app.appendChild(el('h2', { text: 'How soon should the family know?' }));
+    app.appendChild(urgencyChips());
     var summary = el('div', { class: 'card' }, [el('h3', { text: 'You are sending' })]);
     var keys = Object.keys(draft.fields);
-    if (!keys.length) summary.appendChild(el('div', { class: 'muted', text: 'No details, only the note below.' }));
+    if (!keys.length) summary.appendChild(el('div', { class: 'muted', text: 'No details yet. Add a note below, or go back.' }));
     keys.forEach(function (k) { summary.appendChild(el('div', { class: 'kv' }, [el('b', { text: k + ': ' }), draft.fields[k]])); });
     app.appendChild(summary);
-    var send = el('button', { class: 'btn', text: 'Send to Murello Estate' });
+    app.appendChild(noteToggle());
+    var send = el('button', { class: 'btn', text: 'Send to Mike' });
     send.addEventListener('click', function () {
-      draft.note = note.value.trim();
-      draft.urgent = urgent.checked;
+      draft.note = (draft.note || '').trim();
       if (draft.note && looksLikeFullNumber('note', draft.note)) return alertBox('Your note looks like it holds a full account or ID number. Please use the last 4 digits only.');
       if (!keys.length && !draft.note) return alertBox('There is nothing to send yet.');
       send.disabled = true;
-      call('submitEntry', [draft], function () {
-        clear();
-        app.appendChild(el('div', { class: 'notice', text: 'Thanks. Mike will add it to Murello Estate.' }));
-        app.appendChild(el('div', { class: 'row' }, [
-          el('button', { class: 'btn', text: 'Add something else', onclick: addStep1 }),
-          el('button', { class: 'btn ghost', text: 'Home', onclick: function () { load(home); } })
-        ]));
-      });
+      call('submitEntry', [{ topic: draft.topic, row: draft.row, fields: draft.fields, urgency: draft.urgency, note: draft.note }], sent);
     });
     app.appendChild(el('div', { class: 'row' }, [send]));
   }
 
+  function quickNote() {
+    draft = newDraft();
+    draft.topic = 'General';
+    clear();
+    app.appendChild(back(addStart));
+    app.appendChild(el('h2', { text: 'What should Mike know?' }));
+    app.appendChild(el('p', { class: 'muted', text: 'Say it however you like, and Mike will put it in the right place. The microphone on your keyboard works here too.' }));
+    var t = el('textarea', { placeholder: 'For example: the deed for the lake house is in the safe deposit box' });
+    app.appendChild(t);
+    app.appendChild(el('h3', { class: 'section', text: 'How soon should the family know?' }));
+    app.appendChild(urgencyChips());
+    var send = el('button', { class: 'btn', text: 'Send to Mike' });
+    send.addEventListener('click', function () {
+      var v = t.value.trim();
+      if (!v) return alertBox('Please say what you would like Mike to know.');
+      if (looksLikeFullNumber('note', v)) return alertBox('That looks like it holds a full account or ID number. Please use the last 4 digits only.');
+      send.disabled = true;
+      call('submitEntry', [{ topic: 'General', note: v, urgency: draft.urgency }], sent);
+    });
+    app.appendChild(el('div', { class: 'row' }, [send]));
+    t.focus();
+  }
+
+  function sent() {
+    clear();
+    app.appendChild(el('div', { class: 'notice big', text: 'Thank you, ' + first() + '. Mike will add it to Murello Estate.' }));
+    app.appendChild(el('div', { class: 'grid two' }, [
+      el('button', { class: 'tile big primary', onclick: addStart }, [el('div', { text: '＋ Add something else' })]),
+      el('button', { class: 'tile big', onclick: function () { load(home); } }, [el('div', { text: 'Home' })])
+    ]));
+    app.appendChild(feedbackBar('Add something'));
+  }
+
   /* ---------- Questions ---------- */
-  function questions() {
+  var STARTERS = ['Where is ', 'Who do we call about ', 'What should we do if ', 'Can we talk about '];
+  var QUICK_ANSWERS = ["Let's talk about it in person.", 'Ask Mike, he has the details.', "It's in Murello Estate now."];
+
+  function questions(preTopic, preText) {
     clear();
     app.appendChild(back(home));
     app.appendChild(el('h2', { text: 'Questions' }));
-    var sel = el('select', {}, [el('option', { value: 'General', text: 'General' })]);
-    HUB.topics.forEach(function (t) { sel.appendChild(el('option', { value: t.name, text: t.name })); });
+    var topicName = typeof preTopic === 'string' ? preTopic : 'General';
     var q = el('textarea', { placeholder: 'What would you like to know?' });
+    if (typeof preText === 'string' && preText) q.value = 'About ' + preText + ': ';
     var ask = el('button', { class: 'btn', text: 'Ask' });
     ask.addEventListener('click', function () {
       if (!q.value.trim()) return alertBox('Please type your question.');
+      if (looksLikeFullNumber('question', q.value)) return alertBox('Please leave out full account or ID numbers.');
       ask.disabled = true;
-      call('askQuestion', [{ topic: sel.value, question: q.value }], function () { load(questions); });
+      call('askQuestion', [{ topic: topicName, question: q.value }], function () { load(questions); });
     });
-    app.appendChild(el('div', { class: 'card' }, [el('h3', { text: 'Ask a question' }), sel, el('div', { class: 'gap' }), q, el('div', { class: 'row' }, [ask])]));
+    var labels = STARTERS.map(function (s) { return s.trim() + '…'; });
+    app.appendChild(el('div', { class: 'card' }, [
+      el('h3', { text: 'Ask the family' }),
+      el('div', { class: 'muted', text: 'What is it about?' }),
+      chips(['General'].concat(topicNames()), [topicName], false, function (sel) { topicName = sel[0] || 'General'; }),
+      el('div', { class: 'muted', text: 'Start with' }),
+      chips(labels, [], false, function (sel) {
+        if (!sel.length) return;
+        q.value = STARTERS[labels.indexOf(sel[0])];
+        q.focus();
+      }),
+      q, el('div', { class: 'row' }, [ask])
+    ]));
 
     var rows = (HUB.questions ? HUB.questions.rows.slice() : []).reverse();
     rows.sort(function (a, b) { return (a.cells[4] === 'Answered') - (b.cells[4] === 'Answered'); });
@@ -350,38 +763,245 @@
         var a = el('textarea', { placeholder: 'Your answer' });
         var b = el('button', { class: 'btn', text: 'Answer' });
         b.addEventListener('click', function () {
-          if (!a.value.trim()) return alertBox('Please type an answer.');
+          if (!a.value.trim()) return alertBox('Please pick or type an answer.');
           if (looksLikeFullNumber('answer', a.value)) return alertBox('That answer looks like it holds a full account or ID number. Please use the last 4 digits only.');
           b.disabled = true;
           call('answerQuestion', [r.row, a.value], function () { load(questions); });
         });
+        card.appendChild(chips(QUICK_ANSWERS, [], false, function (sel) { if (sel.length) a.value = sel[0]; }));
         card.appendChild(a);
         card.appendChild(el('div', { class: 'row' }, [b]));
       }
       app.appendChild(card);
     });
+    app.appendChild(feedbackBar('Questions'));
   }
 
-  /* ---------- Inbox (admin) ---------- */
+  /* ---------- Control panel (admin only; the server refuses these calls for anyone else) ---------- */
+  function panel() {
+    clear();
+    app.appendChild(back(function () { load(home); }));
+    app.appendChild(el('h2', { text: 'Control panel' }));
+    app.appendChild(el('p', { class: 'muted', text: 'Only admins see this, and the server checks it on every tap.' }));
+
+    var health = el('div', { class: 'card' }, [el('h3', { text: 'Is everything working?' }), el('div', { class: 'muted', text: 'Checking…' })]);
+    app.appendChild(health);
+
+    var newInbox = newCount(HUB.inbox, 6), newFb = newCount(HUB.feedback, 5), newUp = newCount(HUB.uploads, 6);
+    app.appendChild(el('h3', { class: 'section', text: 'To look at' }));
+    var look = el('div', { class: 'grid three' }, [
+      el('button', { class: 'tile big' + (newInbox ? ' alert' : ''), onclick: inbox }, [
+        el('div', { text: 'Inbox' }), el('div', { class: 'n', text: newInbox ? newInbox + ' new to file' : 'Nothing waiting' })]),
+      HUB.uploads ? el('button', { class: 'tile big' + (newUp ? ' alert' : ''), onclick: uploadsList }, [
+        el('div', { text: 'Photos and files' }), el('div', { class: 'n', text: newUp ? newUp + ' new' : 'Nothing new' })]) : null,
+      el('button', { class: 'tile big' + (newFb ? ' alert' : ''), onclick: feedbackList }, [
+        el('div', { text: 'Feedback' }), el('div', { class: 'n', text: newFb ? newFb + ' new' : 'Nothing new' })])
+    ]);
+    app.appendChild(look);
+
+    app.appendChild(el('h3', { class: 'section', text: 'People' }));
+    var people = el('div', {}, [el('div', { class: 'muted', text: 'Loading…' })]);
+    app.appendChild(people);
+
+    app.appendChild(el('h3', { class: 'section', text: 'Sign-ins' }));
+    app.appendChild(el('div', { class: 'card' }, [
+      el('p', { class: 'muted', text: 'Lost phone, or something feels off? End sign-ins here. People sign back in with a new emailed code.' }),
+      el('div', { class: 'row' }, [
+        el('button', { class: 'btn ghost', text: 'Sign out everyone else', onclick: function (e) {
+          if (!confirm('Sign out every other device? You stay signed in here.')) return;
+          var b = e.target; b.disabled = true;
+          call('signOutEveryone', [true], function (n) { b.disabled = false; flash(n + ' device' + (n === 1 ? '' : 's') + ' signed out.'); refreshStatus(); });
+        } }),
+        el('button', { class: 'btn ghost danger', text: 'Sign out everyone, me too', onclick: function (e) {
+          if (!confirm('Sign out every device, including this one?')) return;
+          e.target.disabled = true;
+          call('signOutEveryone', [false], function () { setToken(''); signIn('Everyone is signed out.'); });
+        } })
+      ])
+    ]));
+    app.appendChild(el('p', { class: 'muted small', text: 'More controls will land here as we add them.' }));
+
+    function drawStatus(st) {
+      var list = el('div', { class: 'checks' });
+      list.appendChild(checkRow({ name: 'App page', ok: true, detail: 'Loaded from ' + location.host + ' and talking to the backend.' }));
+      st.checks.forEach(function (c) { list.appendChild(checkRow(c)); });
+      var allOk = st.checks.every(function (c) { return c.ok && !c.warn; });
+      health.replaceChildren(
+        el('h3', { text: allOk ? '✓ Everything is working' : 'Something needs a look' }),
+        list,
+        el('div', { class: 'row' }, [el('button', { class: 'btn ghost small', text: 'Check again', onclick: refreshStatus })])
+      );
+      people.replaceChildren();
+      st.members.forEach(function (m) {
+        var line = m.lastIn ? 'Signed in ' + ago(m.lastIn) : "Hasn't signed in yet";
+        if (m.lastSeen && m.lastSeen > m.lastIn + 60000) line += ' · last here ' + ago(m.lastSeen);
+        people.appendChild(el('button', { class: 'person', onclick: function () { person(m); } }, [
+          el('div', {}, [el('b', { text: m.name + (m.you ? ' (you)' : '') }), el('span', { class: 'badge', text: m.role })]),
+          el('div', { class: 'muted small', text: line })
+        ]));
+      });
+      people.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn', text: '＋ Add a person', onclick: addPerson })]));
+    }
+    function refreshStatus() {
+      call('adminStatus', [], drawStatus, function (m) {
+        health.replaceChildren(el('h3', { text: 'Something needs a look' }), checkRow({ name: 'App backend', ok: false, detail: m }));
+      });
+    }
+    function flash(t) {
+      app.insertBefore(el('div', { class: 'notice', text: t }), app.firstChild); window.scrollTo(0, 0);
+    }
+    refreshStatus();
+  }
+
+  function checkRow(c) {
+    var mark = !c.ok ? '✗' : c.warn ? '!' : '✓';
+    return el('div', { class: 'check ' + (!c.ok ? 'bad' : c.warn ? 'warn' : 'ok') }, [
+      el('span', { class: 'mark', text: mark }),
+      el('div', {}, [el('b', { text: c.name }), el('div', { class: 'muted small', text: c.detail || '' })])
+    ]);
+  }
+
+  function person(m) {
+    clear();
+    app.appendChild(back(panel));
+    app.appendChild(el('h2', { text: m.name }));
+    app.appendChild(el('p', { class: 'muted', text: m.email }));
+    app.appendChild(el('div', { class: 'card' }, [
+      el('div', { class: 'kv' }, [el('b', { text: 'Last signed in: ' }), m.lastIn ? ago(m.lastIn) : 'not yet']),
+      el('div', { class: 'kv' }, [el('b', { text: 'Last here: ' }), m.lastSeen ? ago(m.lastSeen) : 'not yet']),
+      el('div', { class: 'kv' }, [el('b', { text: 'Times signed in: ' }), String(m.signIns)]),
+      el('div', { class: 'kv' }, [el('b', { text: 'Signed-in devices: ' }), String(m.devices)])
+    ]));
+    app.appendChild(el('h3', { class: 'section', text: 'Role' }));
+    function note(t) { app.insertBefore(el('div', { class: 'notice', text: t }), app.firstChild); }
+    if (m.you) {
+      app.appendChild(el('p', { class: 'muted', text: 'This is you. Your own role stays Admin, so the app always has one.' }));
+      return;
+    }
+    app.appendChild(el('p', { class: 'muted', text: 'Admin: everything, including this panel. Parent: can also answer questions. Family: can read, add, ask and send photos.' }));
+    app.appendChild(chips(['Admin', 'Parent', 'Family'], [m.role], false, function (sel) {
+      if (!sel.length || sel[0] === m.role) return person(m);
+      if (sel[0] === 'Admin' && !confirm('Give ' + m.name + ' the control panel too?')) return person(m);
+      call('adminSetRole', [m.email, sel[0]], function () { m.role = sel[0]; person(m); note('Saved: ' + m.name + ' is now ' + sel[0] + '.'); },
+        function (msg) { person(m); alertBox(msg); });
+    }));
+    app.appendChild(el('div', { class: 'row' }, [
+      el('button', { class: 'btn ghost', text: 'Sign out their devices', onclick: function (e) {
+        e.target.disabled = true;
+        call('adminSignOutMember', [m.email], function (n) { m.devices = 0; person(m); note(n + ' device' + (n === 1 ? '' : 's') + ' signed out.'); });
+      } }),
+      el('button', { class: 'btn ghost danger', text: 'Remove from Murello Estate', onclick: function (e) {
+        if (!confirm('Remove ' + m.name + '? They will be signed out and can no longer sign in.')) return;
+        e.target.disabled = true;
+        call('adminRemoveMember', [m.email], function () { load(panel); });
+      } })
+    ]));
+  }
+
+  function addPerson() {
+    clear();
+    app.appendChild(back(panel));
+    app.appendChild(el('h2', { text: 'Add a person' }));
+    var email = el('input', { type: 'email', placeholder: 'their@email.com', autocomplete: 'off' });
+    var name = el('input', { type: 'text', placeholder: 'Name, as the app should greet them' });
+    var role = 'Family';
+    app.appendChild(el('label', { class: 'f', text: 'Email' })); app.appendChild(email);
+    app.appendChild(el('label', { class: 'f', text: 'Name' })); app.appendChild(name);
+    app.appendChild(el('label', { class: 'f', text: 'Role' }));
+    app.appendChild(chips(['Family', 'Parent', 'Admin'], ['Family'], false, function (sel) { role = sel[0] || 'Family'; }));
+    app.appendChild(el('p', { class: 'muted', text: 'Adding someone sends them nothing. They can sign in here with that email once you share the link.' }));
+    var go = el('button', { class: 'btn', text: 'Add' });
+    go.addEventListener('click', function () {
+      go.disabled = true;
+      call('adminAddMember', [{ email: email.value, name: name.value, role: role }], function () { load(panel); });
+    });
+    app.appendChild(el('div', { class: 'row' }, [go]));
+    email.focus();
+  }
+
   function inbox() {
     clear();
-    app.appendChild(back(home));
+    app.appendChild(back(panel));
     app.appendChild(el('h2', { text: 'Inbox' }));
     var rows = HUB.inbox.rows.filter(function (r) { return r.cells[6] === 'New'; });
     if (!rows.length) app.appendChild(el('p', { class: 'muted', text: 'Nothing waiting to be filed.' }));
     rows.forEach(function (r) {
-      var c = r.cells;
-      var file = el('button', { class: 'btn', text: 'File it' });
+      var c = r.cells, general = c[2] === 'General';
+      var file = el('button', { class: 'btn', text: general ? 'Mark done' : 'File it' });
       var dismiss = el('button', { class: 'btn ghost', text: 'Dismiss' });
       file.addEventListener('click', function () { file.disabled = true; call('fileEntry', [r.row], function () { load(inbox); }); });
       dismiss.addEventListener('click', function () { dismiss.disabled = true; call('dismissEntry', [r.row], function () { load(inbox); }); });
+      var u = c[5] === 'Yes' ? el('span', { class: 'badge urgent', text: 'Urgent' }) : c[5] === 'Soon' ? el('span', { class: 'badge open', text: 'Soon' }) : null;
       app.appendChild(el('div', { class: 'card' }, [
-        el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[0] || ''), c[5] === 'Yes' ? el('span', { class: 'badge urgent', text: 'Urgent' }) : null]),
+        el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[0] || ''), u]),
         el('h3', { text: (c[2] || '') + ' · ' + (c[3] || '') }),
         el('div', { class: 'kv', text: c[4] || '' }),
         el('div', { class: 'row' }, [file, dismiss])
       ]));
     });
+  }
+
+  // Uploads tab columns: Date, From, Topic, Note, File name, File link, Status
+  function uploadsList() {
+    clear();
+    app.appendChild(back(panel));
+    app.appendChild(el('h2', { text: 'Photos and files' }));
+    app.appendChild(el('p', { class: 'muted', text: 'Saved in a private folder in your Google Drive. Links open only for you.' }));
+    var all = (HUB.uploads ? HUB.uploads.rows.slice() : []).reverse();
+    var fresh = all.filter(function (r) { return r.cells[6] === 'New'; });
+    var older = all.filter(function (r) { return r.cells[6] !== 'New'; }).slice(0, 30);
+    if (!all.length) app.appendChild(el('p', { class: 'muted', text: 'Nothing yet. Photos show up here as soon as someone sends one.' }));
+    function card(r) {
+      var c = r.cells;
+      var link = /^https:\/\/drive\.google\.com\//.test(c[5] || '') ? el('a', { href: c[5], target: '_blank', rel: 'noopener noreferrer', class: 'btn ghost small', text: 'Open' }) : null;
+      var row = el('div', { class: 'row' }, [link]);
+      ['Reviewed', 'Filed'].forEach(function (s) {
+        if (c[6] === s) return;
+        var b = el('button', { class: 'btn ghost small', text: s === 'Reviewed' ? 'Mark reviewed' : 'Mark filed' });
+        b.addEventListener('click', function () { b.disabled = true; call('markUpload', [r.row, s], function () { load(uploadsList); }); });
+        row.appendChild(b);
+      });
+      return el('div', { class: 'card' + (c[6] === 'New' ? '' : ' dim') }, [
+        el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[0] || ''), el('span', { class: 'badge' + (c[6] === 'New' ? ' open' : ''), text: c[6] || '' })]),
+        el('h3', { text: (c[2] || 'No topic') + ' · ' + (c[4] || '') }),
+        c[3] ? el('div', { class: 'kv', text: c[3] }) : null,
+        row
+      ]);
+    }
+    fresh.forEach(function (r) { app.appendChild(card(r)); });
+    if (older.length) {
+      app.appendChild(el('h3', { class: 'section', text: 'Earlier' }));
+      older.forEach(function (r) { app.appendChild(card(r)); });
+    }
+  }
+
+  function feedbackList() {
+    clear();
+    app.appendChild(back(panel));
+    app.appendChild(el('h2', { text: 'Feedback' }));
+    var all = (HUB.feedback ? HUB.feedback.rows.slice() : []).reverse();
+    var fresh = all.filter(function (r) { return r.cells[5] === 'New'; });
+    var seen = all.filter(function (r) { return r.cells[5] !== 'New'; }).slice(0, 20);
+    if (!all.length) app.appendChild(el('p', { class: 'muted', text: 'No feedback yet. It shows up here when someone taps a reaction or sends an idea.' }));
+    function card(r, isNew) {
+      var c = r.cells;
+      var kids = [
+        el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[2] || '') + ' · ' + (c[0] || '')]),
+        el('h3', { text: c[3] || '' })
+      ];
+      if (c[4]) kids.push(el('div', { class: 'kv', text: c[4] }));
+      if (isNew) {
+        var b = el('button', { class: 'btn ghost small', text: 'Got it' });
+        b.addEventListener('click', function () { b.disabled = true; call('markFeedback', [r.row], function () { load(feedbackList); }); });
+        kids.push(el('div', { class: 'row' }, [b]));
+      }
+      return el('div', { class: 'card' + (isNew ? '' : ' dim') }, kids);
+    }
+    fresh.forEach(function (r) { app.appendChild(card(r, true)); });
+    if (seen.length) {
+      app.appendChild(el('h3', { class: 'section', text: 'Seen' }));
+      seen.forEach(function (r) { app.appendChild(card(r, false)); });
+    }
   }
 
   document.getElementById('home').addEventListener('click', function () { if (HUB) load(home); });
