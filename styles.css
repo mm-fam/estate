@@ -80,3 +80,18 @@
 .pill .count { background:var(--accent); color:#fff; border-radius:999px; font-size:12px; line-height:1; padding:3px 7px; }
 .pill .count.alert { background:var(--warn); }
 .tile.wide { display:block; width:100%; text-align:center; margin:6px 0 12px; }
+
+/* Super search: the main element of the home screen */
+.welcome h2 { font-size:18px; font-weight:600; color:var(--muted); margin:0 0 10px; }
+.searchbox { position:relative; }
+.searchbox .glass { position:absolute; left:14px; top:50%; transform:translateY(-50%); font-size:16px; opacity:.6; pointer-events:none; }
+input.super { font-size:18px; padding:14px 44px 14px 42px; border:2px solid var(--accent); border-radius:14px; -webkit-appearance:none; appearance:none; }
+input.super::-webkit-search-cancel-button { -webkit-appearance:none; display:none; }
+.searchbox .x { position:absolute; right:6px; top:50%; transform:translateY(-50%); width:34px; height:34px; border:0; border-radius:50%; background:#e6ebf1; color:var(--ink); font-size:22px; line-height:1; cursor:pointer; }
+.searchbox .x[hidden] { display:none; }
+.chips.try { margin-top:10px; align-items:center; }
+.muted.small, .small { font-size:13px; }
+.found { margin:2px 2px 8px; }
+.hit h3 { margin:2px 0 6px; }
+mark { background:#fff1b8; color:inherit; border-radius:3px; padding:0 1px; }
+button.more { background:none; border:0; color:var(--accent); font:inherit; font-size:14px; padding:6px 0 0; cursor:pointer; }

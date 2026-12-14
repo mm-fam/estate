@@ -193,16 +193,22 @@
     'Wishes': 'What Dad and Mom want'
   };
 
+  var LAST_Q = '';   // the search stays put when you open something and come back
+  var SUGGEST = ['Will', 'Attorney', 'Life insurance', 'Keys', 'Beneficiaries', 'Property taxes', 'Accountant', 'Safe deposit box', 'Funeral wishes', 'Trustee'];
+
   function home() {
     clear();
     var openQ = HUB.questions ? HUB.questions.rows.filter(function (r) { return r.cells[4] !== 'Answered'; }).length : 0;
-    var search = el('input', { type: 'search', placeholder: 'Search everything' });
-    search.addEventListener('keydown', function (e) { if (e.key === 'Enter' && search.value.trim()) results(search.value.trim()); });
-    var welcome = el('div', { class: 'card welcome' }, [el('h2', { text: greeting() }), search]);
-    app.appendChild(welcome);
-    JUST_SIGNED_IN = null;
 
-    // Contents come first. Adding, asking and the panel are a small row of buttons.
+    // Search is the heart of the app: results appear as you type.
+    var search = el('input', { type: 'search', class: 'super', placeholder: 'Search anything: lawyer, lake house keys…',
+      autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'Search Murello Estate' });
+    var x = el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', text: '×' });
+    var box = el('div', { class: 'searchbox' }, [el('span', { class: 'glass', 'aria-hidden': 'true', text: '🔍' }), search, x]);
+    var tries = SUGGEST.filter(function (s) { return EstateSearch.run(HUB, s, TOPIC_NOTES).full.length; }).slice(0, 6);
+    var sugg = tries.length ? el('div', { class: 'chips try' }, [el('span', { class: 'muted small', text: 'Try ' })].concat(
+      tries.map(function (s) { return el('button', { class: 'chip', type: 'button', text: s, onclick: function () { search.value = s; draw(); } }); }))) : null;
+
     var quick = el('div', { class: 'quick' });
     if (HUB.canUpload) quick.appendChild(el('button', { class: 'pill', onclick: function () { photo(); } }, ['📷 Send a photo']));
     quick.appendChild(el('button', { class: 'pill', onclick: function () { questions(); } }, ['? Ask',
@@ -212,8 +218,28 @@
       quick.appendChild(el('button', { class: 'pill admin', onclick: panel }, ['⚙ Panel',
         n ? el('span', { class: 'count alert', text: String(n) }) : null]));
     }
-    welcome.appendChild(quick);
 
+    app.appendChild(el('div', { class: 'card welcome' }, [el('h2', { text: greeting() }), box, sugg, quick]));
+    JUST_SIGNED_IN = null;
+    var below = el('div', { class: 'below' });
+    app.appendChild(below);
+
+    var timer = null;
+    function draw() {
+      var q = search.value.trim();
+      LAST_Q = search.value;
+      x.hidden = !search.value;
+      if (sugg) sugg.hidden = !!q;
+      if (q) searchResults(below, q); else topicGrid(below);
+    }
+    search.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(draw, 120); });
+    search.addEventListener('keydown', function (e) { if (e.key === 'Enter') { clearTimeout(timer); draw(); search.blur(); } });
+    x.addEventListener('click', function () { search.value = ''; draw(); search.focus(); });
+    search.value = LAST_Q;
+    draw();
+  }
+
+  function topicGrid(into) {
     var grid = el('div', { class: 'grid' });
     HUB.topics.forEach(function (t) {
       grid.appendChild(el('button', { class: 'tile', onclick: function () { topic(t.name); } }, [
@@ -221,7 +247,78 @@
         el('div', { class: 'n', text: (TOPIC_NOTES[t.name] ? TOPIC_NOTES[t.name] + ' · ' : '') + t.rows.length + (t.rows.length === 1 ? ' item' : ' items') })
       ]));
     });
-    app.appendChild(grid);
+    into.replaceChildren(grid);
+  }
+
+  // Text with the matching words marked, built from text nodes only (never HTML).
+  function marked(text, terms) {
+    var f = document.createDocumentFragment();
+    EstateSearch.pieces(text, terms).forEach(function (p) {
+      f.appendChild(p.hit ? el('mark', { text: p.text }) : document.createTextNode(p.text));
+    });
+    return f;
+  }
+
+  function searchResults(into, q) {
+    var r = EstateSearch.run(HUB, q, TOPIC_NOTES);
+    var kids = [];
+    if (r.password) kids.push(el('div', { class: 'notice', text: 'Passwords are never kept in Murello Estate. Digital life says how the family can get access.' }));
+    if (r.topics.length) kids.push(el('div', { class: 'chips' }, r.topics.map(function (n) {
+      return el('button', { class: 'chip', type: 'button', text: 'Open ' + n + ' ›', onclick: function () { topic(n); } });
+    })));
+    var list = r.full.length ? r.full : r.partial;
+    if (list.length) kids.push(el('div', { class: 'muted small found', text: r.full.length
+      ? r.full.length + (r.full.length === 1 ? ' match' : ' matches')
+      : 'No exact match. These come closest:' }));
+    list.slice(0, 30).forEach(function (h) { kids.push(hitCard(h, r.terms)); });
+    r.questions.forEach(function (row) {
+      var c = row.cells;
+      kids.push(el('div', { class: 'card hit' }, [
+        el('div', { class: 'muted small', text: 'Question · ' + (c[2] || 'General') }),
+        el('h3', {}, [marked(c[3] || '', r.terms)]),
+        c[4] === 'Answered' ? el('div', { class: 'kv' }, [el('b', { text: (c[6] || 'Answer') + ': ' }), marked(c[5] || '', r.terms)])
+                            : el('div', { class: 'muted', text: 'Not answered yet' })
+      ]));
+    });
+    if (!list.length && !r.questions.length) {
+      kids.push(el('div', { class: 'card' }, [
+        el('p', { class: 'muted', text: 'Nothing about "' + q + '" yet.' }),
+        el('div', { class: 'row' }, [el('button', { class: 'btn', text: 'Ask the family', onclick: function () { questions('General', q); } })])
+      ]));
+    }
+    into.replaceChildren.apply(into, kids);
+  }
+
+  // One result: what it is, and only the details that matched. Tap to see everything.
+  function hitCard(h, terms) {
+    var t = topicByName(h.topic);
+    var card = el('div', { class: 'card hit' });
+    function brief() {
+      var shown = Object.keys(h.fields).map(Number).filter(function (i) { return i > 0; })
+        .sort(function (a, b) { return h.fields[b] - h.fields[a]; }).slice(0, 3);
+      var filled = h.cells.filter(function (c, i) { return i > 0 && String(c || '').trim(); }).length;
+      card.replaceChildren(
+        el('div', { class: 'muted small', text: h.topic }),
+        el('h3', {}, [marked(h.cells[0] || '(untitled)', terms)]));
+      shown.forEach(function (i) {
+        card.appendChild(el('div', { class: 'kv' }, [el('b', { text: (h.headers[i] || '') + ': ' }), marked(String(h.cells[i]), terms)]));
+      });
+      if (filled > shown.length) card.appendChild(el('button', { class: 'more', type: 'button', text: 'Show everything', onclick: full }));
+    }
+    function full() {
+      card.replaceChildren(el('div', { class: 'muted small', text: h.topic }), el('h3', {}, [marked(h.cells[0] || '(untitled)', terms)]));
+      h.headers.forEach(function (hd, i) {
+        if (i === 0 || !hd || !String(h.cells[i] || '').trim()) return;
+        card.appendChild(el('div', { class: 'kv' }, [el('b', { text: hd + ': ' }), marked(String(h.cells[i]), terms)]));
+      });
+      card.appendChild(el('div', { class: 'row' }, [
+        el('button', { class: 'btn ghost small', text: 'Update this', onclick: function () { draft = newDraft(); draft.topic = t.name; pickItem(h.row); } }),
+        el('button', { class: 'btn ghost small', text: 'Ask about this', onclick: function () { questions(t.name, h.cells[0] || ''); } }),
+        el('button', { class: 'more', type: 'button', text: 'Show less', onclick: brief })
+      ]));
+    }
+    brief();
+    return card;
   }
 
   function itemCard(t, r) {
@@ -247,27 +344,6 @@
     if (HUB.canUpload) app.appendChild(el('div', { class: 'row' }, [
       el('button', { class: 'btn', text: '📷 Send a photo', onclick: function () { photo(t.name); } })
     ]));
-  }
-
-  function results(q) {
-    clear();
-    app.appendChild(back(home));
-    app.appendChild(el('h2', { text: 'Results for "' + q + '"' }));
-    var ql = q.toLowerCase(), hits = 0;
-    HUB.topics.forEach(function (t) {
-      t.rows.forEach(function (r) {
-        if (r.cells.join(' ').toLowerCase().indexOf(ql) >= 0) {
-          hits++;
-          var c = itemCard(t, r);
-          c.insertBefore(el('div', { class: 'muted', text: t.name }), c.firstChild);
-          app.appendChild(c);
-        }
-      });
-    });
-    if (!hits) {
-      app.appendChild(el('p', { class: 'muted', text: 'Nothing matched yet.' }));
-      app.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn', text: 'Ask the family instead', onclick: function () { questions('General', q); } })]));
-    }
   }
 
   /* ---------- Send a photo or a file ---------- */
