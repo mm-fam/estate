@@ -205,7 +205,6 @@
     // Contents come first. Adding, asking and the panel are a small row of buttons.
     var quick = el('div', { class: 'quick' });
     if (HUB.canUpload) quick.appendChild(el('button', { class: 'pill', onclick: function () { photo(); } }, ['📷 Send a photo']));
-    quick.appendChild(el('button', { class: 'pill', onclick: function () { addStart(); } }, ['＋ Add']));
     quick.appendChild(el('button', { class: 'pill', onclick: function () { questions(); } }, ['? Ask',
       openQ ? el('span', { class: 'count', text: String(openQ) }) : null]));
     if (HUB.isAdmin) {
@@ -245,9 +244,8 @@
     app.appendChild(el('h2', { text: t.name }));
     if (!t.rows.length) app.appendChild(el('p', { class: 'muted', text: 'Nothing here yet.' }));
     t.rows.forEach(function (r) { app.appendChild(itemCard(t, r)); });
-    app.appendChild(el('div', { class: 'row' }, [
-      el('button', { class: 'btn', text: '＋ Add to ' + t.name, onclick: function () { pickTopic(t.name); } }),
-      HUB.canUpload ? el('button', { class: 'btn ghost', text: '📷 Send a photo', onclick: function () { photo(t.name); } }) : null
+    if (HUB.canUpload) app.appendChild(el('div', { class: 'row' }, [
+      el('button', { class: 'btn', text: '📷 Send a photo', onclick: function () { photo(t.name); } })
     ]));
   }
 
@@ -307,8 +305,8 @@
     app.appendChild(back(home));
     app.appendChild(el('h2', { text: 'Send a photo' }));
     app.appendChild(el('p', { class: 'muted', text: 'Snap a page, a statement, a policy, a note on the fridge. Mike will read it and put it in the right place. PDFs and documents work too.' }));
-    var camera = el('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'gone' });
-    var library = el('input', { type: 'file', accept: ACCEPT, multiple: 'multiple', class: 'gone' });
+    // One picker: the phone itself offers Take Photo, Photo Library and Files.
+    var picker = el('input', { type: 'file', accept: ACCEPT, multiple: 'multiple', class: 'gone' });
     var files = [];
     var topicName = typeof preTopic === 'string' ? preTopic : '';
     var noteVal = '';
@@ -333,16 +331,14 @@
           el('button', { class: 'x', type: 'button', 'aria-label': 'Remove', text: '×', onclick: function () { files.splice(i, 1); drawPicked(); } })]));
       });
       details.className = files.length ? '' : 'gone';
+      pickBtn.firstChild.textContent = files.length ? '＋ Add another' : '📷 Add a photo or file';
       sendBtn.textContent = files.length > 1 ? 'Send ' + files.length + ' to Mike' : 'Send to Mike';
     }
-    camera.addEventListener('change', function () { addFiles(camera.files); camera.value = ''; });
-    library.addEventListener('change', function () { addFiles(library.files); library.value = ''; });
+    picker.addEventListener('change', function () { addFiles(picker.files); picker.value = ''; });
 
-    app.appendChild(el('div', { class: 'grid two' }, [
-      el('button', { class: 'tile big primary', onclick: function () { camera.click(); } }, [el('div', { text: '📷 Take a photo' })]),
-      el('button', { class: 'tile big', onclick: function () { library.click(); } }, [el('div', { text: '🖼 Choose photos or files' })])
-    ]));
-    app.appendChild(camera); app.appendChild(library);
+    var pickBtn = el('button', { class: 'tile big primary wide', onclick: function () { picker.click(); } }, [el('div', { text: '📷 Add a photo or file' })]);
+    app.appendChild(pickBtn);
+    app.appendChild(picker);
     app.appendChild(picked);
 
     var note = el('input', { type: 'text', placeholder: 'A few words, if you like (optional)', maxlength: '200' });
@@ -479,7 +475,7 @@
     var t = topicByName(draft.topic);
     var rest = t.headers.filter(function (h, i) { return h && i > 0; });
     clear();
-    app.appendChild(back(function () { pickTopic(draft.topic); }));
+    app.appendChild(back(function () { topic(draft.topic); }));
     app.appendChild(el('div', { class: 'steps', text: draft.topic + (row ? ' · ' + currentName() : ' · something new') }));
     app.appendChild(el('h2', { text: row ? 'What changed?' : 'What do you know about it?' }));
     app.appendChild(el('p', { class: 'muted', text: row ? 'Tap everything that changed.' : 'Tap everything you can tell us. First we will ask what it is called.' }));
@@ -653,8 +649,8 @@
     clear();
     app.appendChild(el('div', { class: 'notice big', text: 'Thank you, ' + first() + '. Mike will add it to Murello Estate.' }));
     app.appendChild(el('div', { class: 'grid two' }, [
-      el('button', { class: 'tile big primary', onclick: addStart }, [el('div', { text: '＋ Add something else' })]),
-      el('button', { class: 'tile big', onclick: function () { load(home); } }, [el('div', { text: 'Home' })])
+      el('button', { class: 'tile big primary', onclick: function () { load(home); } }, [el('div', { text: 'Home' })]),
+      HUB.canUpload ? el('button', { class: 'tile big', onclick: function () { photo(); } }, [el('div', { text: '📷 Send a photo' })]) : null
     ]));
   }
 

@@ -79,3 +79,4 @@
 .pill.admin { border-style:dashed; }
 .pill .count { background:var(--accent); color:#fff; border-radius:999px; font-size:12px; line-height:1; padding:3px 7px; }
 .pill .count.alert { background:var(--warn); }
+.tile.wide { display:block; width:100%; text-align:center; margin:6px 0 12px; }
