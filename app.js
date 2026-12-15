@@ -184,7 +184,7 @@
 
   var TOPIC_NOTES = {
     'People and roles': 'Who to call',
-    'Documents': 'Where the papers are',
+    'Legal documents': 'Wills, trust and other legal papers',
     'Homes': 'Deeds, keys, taxes',
     'Trusts and funds': 'Trusts and education funds',
     'Insurance': 'Policies and agents',
@@ -194,7 +194,7 @@
   };
 
   var LAST_Q = '';   // the search stays put when you open something and come back
-  var SUGGEST = ['Will', 'Attorney', 'Life insurance', 'Keys', 'Beneficiaries', 'Property taxes', 'Accountant', 'Safe deposit box', 'Funeral wishes', 'Trustee'];
+  var SUGGEST = ['Legal documents', 'Will', 'Attorney', 'Life insurance', 'Keys', 'Beneficiaries', 'Property taxes', 'Accountant', 'Safe deposit box', 'Funeral wishes', 'Trustee'];
 
   function home() {
     clear();
@@ -468,7 +468,7 @@
   var OWNERS = ['Dad', 'Mom', 'Both', 'The trust'];
   var PLACES = ['Safe at home', 'Safe deposit box', 'File cabinet', "Attorney's office", 'With the agent', 'With the accountant'];
   var FIRST_COLUMN = {
-    'Documents': ['Will', 'Living trust', 'Power of attorney', 'Health care proxy', 'Living will', 'House deeds', 'Insurance policies', 'Tax returns', 'Birth and marriage certificates'],
+    'Legal documents': ['Will', 'Living trust', 'Power of attorney', 'Health care proxy', 'Living will', 'House deeds', 'Insurance policies', 'Tax returns', 'Birth and marriage certificates', 'Contracts', 'Licenses'],
     'People and roles': ['Estate attorney', 'Accountant', 'Financial advisor', 'Insurance agent', 'Executor', 'Trustee', 'Doctor', 'Property manager', 'Neighbor with keys'],
     'Wishes': ['Funeral and burial', 'Medical care', 'Who gets what', 'The homes', 'Pets', 'Letters to the family'],
     'Digital life': ['Phone', 'Computer', 'Email', 'Photos', 'Password manager', 'Online banking']
