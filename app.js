@@ -200,7 +200,7 @@
     var openQ = HUB.questions ? HUB.questions.rows.filter(function (r) { return r.cells[4] !== 'Answered'; }).length : 0;
 
     // Search is the heart of the app: results appear as you type.
-    var search = el('input', { type: 'search', class: 'super', placeholder: 'Search anything: lawyer, Marco keys…',
+    var search = el('input', { type: 'search', class: 'super', placeholder: 'Search: lawyer, Marco…',
       autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'Search Murello Estate' });
     var x = el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', text: '×' });
     var box = el('div', { class: 'searchbox' }, [el('span', { class: 'glass', 'aria-hidden': 'true', text: '🔍' }), search, x]);
