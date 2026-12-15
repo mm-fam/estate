@@ -194,7 +194,6 @@
   };
 
   var LAST_Q = '';   // the search stays put when you open something and come back
-  var SUGGEST = ['Legal documents', 'Will', 'Attorney', 'Life insurance', 'Keys', 'Beneficiaries', 'Property taxes', 'Accountant', 'Safe deposit box', 'Funeral wishes', 'Trustee'];
 
   function home() {
     clear();
@@ -205,9 +204,6 @@
       autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'Search Murello Estate' });
     var x = el('button', { class: 'x', type: 'button', 'aria-label': 'Clear search', text: '×' });
     var box = el('div', { class: 'searchbox' }, [el('span', { class: 'glass', 'aria-hidden': 'true', text: '🔍' }), search, x]);
-    var tries = SUGGEST.filter(function (s) { return EstateSearch.run(HUB, s, TOPIC_NOTES).full.length; }).slice(0, 6);
-    var sugg = tries.length ? el('div', { class: 'chips try' }, [el('span', { class: 'muted small', text: 'Try ' })].concat(
-      tries.map(function (s) { return el('button', { class: 'chip', type: 'button', text: s, onclick: function () { search.value = s; draw(); } }); }))) : null;
 
     var quick = el('div', { class: 'quick' });
     if (HUB.canUpload) quick.appendChild(el('button', { class: 'pill', onclick: function () { photo(); } }, ['📷 Send a photo']));
@@ -219,7 +215,7 @@
         n ? el('span', { class: 'count alert', text: String(n) }) : null]));
     }
 
-    app.appendChild(el('div', { class: 'card welcome' }, [el('h2', { text: greeting() }), box, sugg, quick]));
+    app.appendChild(el('div', { class: 'card welcome' }, [el('h2', { text: greeting() }), box, quick]));
     JUST_SIGNED_IN = null;
     var below = el('div', { class: 'below' });
     app.appendChild(below);
@@ -229,7 +225,6 @@
       var q = search.value.trim();
       LAST_Q = search.value;
       x.hidden = !search.value;
-      if (sugg) sugg.hidden = !!q;
       if (q) searchResults(below, q); else topicGrid(below);
     }
     search.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(draw, 120); });
