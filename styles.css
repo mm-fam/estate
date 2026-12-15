@@ -95,3 +95,11 @@ input.super::-webkit-search-cancel-button { -webkit-appearance:none; display:non
 .hit h3 { margin:2px 0 6px; }
 mark { background:#fff1b8; color:inherit; border-radius:3px; padding:0 1px; }
 button.more { background:none; border:0; color:var(--accent); font:inherit; font-size:14px; padding:6px 0 0; cursor:pointer; }
+
+  details.history { margin:18px 0 12px; }
+  details.history > summary { cursor:pointer; padding:12px 16px; background:var(--card); border:1px solid var(--line); border-radius:12px; font-weight:600; color:var(--accent); list-style:none; }
+  details.history > summary::-webkit-details-marker { display:none; }
+  details.history > summary::before { content:'▸ '; }
+  details.history[open] > summary::before { content:'▾ '; }
+  details.history[open] > summary { margin-bottom:12px; }
+  .card.fordad { border-left:4px solid var(--accent); }

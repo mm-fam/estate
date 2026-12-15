@@ -737,7 +737,7 @@
   function questions(preTopic, preText) {
     clear();
     app.appendChild(back(home));
-    app.appendChild(el('h2', { text: 'Questions' }));
+    app.appendChild(el('h2', { text: 'Ask' }));
     var topicName = typeof preTopic === 'string' ? preTopic : 'General';
     var q = el('textarea', { placeholder: 'What would you like to know?' });
     if (typeof preText === 'string' && preText) q.value = 'About ' + preText + ': ';
@@ -748,9 +748,16 @@
       ask.disabled = true;
       call('askQuestion', [{ topic: topicName, question: q.value }], function () { load(questions); });
     });
+    var dadOpen = (HUB.questions ? HUB.questions.rows.slice() : []).filter(function (r) { return isForDad(r) && !isAnswered(r); });
+    app.appendChild(el('h3', { class: 'section', text: 'Questions for Dad' + (dadOpen.length ? ' (' + dadOpen.length + ' open)' : '') }));
+    app.appendChild(el('p', { class: 'muted small', text: 'Fill-in questions about Dad\'s notes. Each one closes when it\'s answered.' }));
+    if (!dadOpen.length) app.appendChild(el('div', { class: 'card muted', text: 'All caught up. Nothing waiting for Dad.' }));
+    dadOpen.forEach(function (r) { app.appendChild(questionCard(r)); });
+
     var labels = STARTERS.map(function (s) { return s.trim() + '…'; });
+    app.appendChild(el('h3', { class: 'section', text: 'Ask a question' }));
     app.appendChild(el('div', { class: 'card' }, [
-      el('h3', { text: 'Ask the family' }),
+      el('div', { class: 'muted', text: 'Anything about the family, the estate or how this site works. Anyone can ask, any time.' }),
       el('div', { class: 'muted', text: 'What is it about?' }),
       chips(['General'].concat(topicNames()), [topicName], false, function (sel) { topicName = sel[0] || 'General'; }),
       el('div', { class: 'muted', text: 'Start with' }),
@@ -762,33 +769,51 @@
       q, el('div', { class: 'row' }, [ask])
     ]));
 
-    var rows = (HUB.questions ? HUB.questions.rows.slice() : []).reverse();
-    rows.sort(function (a, b) { return (a.cells[4] === 'Answered') - (b.cells[4] === 'Answered'); });
-    if (!rows.length) app.appendChild(el('p', { class: 'muted', text: 'No questions yet.' }));
-    rows.forEach(function (r) {
-      var c = r.cells, answered = c[4] === 'Answered';
-      var card = el('div', { class: 'card' }, [
-        el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[2] || '') + ' · ' + (c[0] || ''),
-          el('span', { class: 'badge' + (answered ? '' : ' open'), text: answered ? 'Answered' : 'Open' })]),
-        el('div', { class: 'kv', text: c[3] || '' })
-      ]);
-      if (answered) {
-        card.appendChild(el('div', { class: 'kv' }, [el('b', { text: (c[6] || 'Answer') + ': ' }), c[5] || '']));
-      } else if (HUB.canAnswer) {
-        var a = el('textarea', { placeholder: 'Your answer' });
-        var b = el('button', { class: 'btn', text: 'Answer' });
-        b.addEventListener('click', function () {
-          if (!a.value.trim()) return alertBox('Please pick or type an answer.');
-          if (looksLikeFullNumber('answer', a.value)) return alertBox('That answer looks like it holds a full account or ID number. Please use the last 4 digits only.');
-          b.disabled = true;
-          call('answerQuestion', [r.row, a.value], function () { load(questions); });
-        });
-        card.appendChild(chips(QUICK_ANSWERS, [], false, function (sel) { if (sel.length) a.value = sel[0]; }));
-        card.appendChild(a);
-        card.appendChild(el('div', { class: 'row' }, [b]));
-      }
-      app.appendChild(card);
-    });
+    var all = (HUB.questions ? HUB.questions.rows.slice() : []).reverse();
+    var openGeneral = all.filter(function (r) { return !isForDad(r) && !isAnswered(r); });
+    var answered = all.filter(isAnswered);
+
+    if (openGeneral.length) {
+      app.appendChild(el('h3', { class: 'section', text: 'Waiting for an answer' }));
+      openGeneral.forEach(function (r) { app.appendChild(questionCard(r)); });
+    }
+
+    var hist = el('details', { class: 'history' }, [
+      el('summary', { text: 'Answered questions (' + answered.length + ')' })
+    ]);
+    if (!answered.length) hist.appendChild(el('p', { class: 'muted', text: 'Nothing answered yet.' }));
+    answered.forEach(function (r) { hist.appendChild(questionCard(r)); });
+    app.appendChild(hist);
+  }
+
+  // Questions marked "Dad" in the For column are the fill-in questions about his notes.
+  function forCol() { return HUB.questions ? HUB.questions.headers.indexOf('For') : -1; }
+  function isForDad(r) { var i = forCol(); return i >= 0 && String(r.cells[i] || '').trim().toLowerCase() === 'dad'; }
+  function isAnswered(r) { return r.cells[4] === 'Answered'; }
+
+  function questionCard(r) {
+    var c = r.cells, answered = isAnswered(r);
+    var card = el('div', { class: 'card' + (isForDad(r) && !answered ? ' fordad' : '') }, [
+      el('div', { class: 'muted' }, [(c[1] || '') + ' · ' + (c[2] || '') + ' · ' + (c[0] || ''),
+        el('span', { class: 'badge' + (answered ? '' : ' open'), text: answered ? 'Answered' : 'Open' })]),
+      el('div', { class: 'kv', text: c[3] || '' })
+    ]);
+    if (answered) {
+      card.appendChild(el('div', { class: 'kv' }, [el('b', { text: (c[6] || 'Answer') + ': ' }), c[5] || '']));
+    } else if (HUB.canAnswer) {
+      var a = el('textarea', { placeholder: 'Your answer' });
+      var b = el('button', { class: 'btn', text: 'Answer' });
+      b.addEventListener('click', function () {
+        if (!a.value.trim()) return alertBox('Please pick or type an answer.');
+        if (looksLikeFullNumber('answer', a.value)) return alertBox('That answer looks like it holds a full account or ID number. Please use the last 4 digits only.');
+        b.disabled = true;
+        call('answerQuestion', [r.row, a.value], function () { load(questions); });
+      });
+      card.appendChild(chips(QUICK_ANSWERS, [], false, function (sel) { if (sel.length) a.value = sel[0]; }));
+      card.appendChild(a);
+      card.appendChild(el('div', { class: 'row' }, [b]));
+    }
+    return card;
   }
 
   /* ---------- Control panel (admin only; the server refuses these calls for anyone else) ---------- */
