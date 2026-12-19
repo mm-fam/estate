@@ -128,3 +128,5 @@ button.more { background:none; border:0; color:var(--accent); font:inherit; font
 .docpage { display:block; width:100%; height:auto; background:#fff; border:1px solid var(--line); border-radius:6px; margin:0 0 10px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
 .step.next { border:2px solid var(--accent); }
 .upnext { display:inline-block; background:var(--accent); color:#fff; font-size:12px; font-weight:600; border-radius:999px; padding:2px 10px; margin-bottom:8px; }
+.btn.go { background:#a12a2a; }
+.card.gocard { margin-top:20px; border-style:dashed; }

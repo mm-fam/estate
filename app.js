@@ -1306,7 +1306,7 @@
       app.appendChild(el('div', { class: 'progress' }, [bar]));
       app.appendChild(el('p', { class: 'muted small', text: done + ' of ' + p.steps.length + ' done · started ' + (run.started || '') + (run.startedBy ? ' by ' + run.startedBy : '') }));
     } else {
-      app.appendChild(el('p', { class: 'muted small', text: 'Just a look ahead. Nothing is started and nobody has anything to do. ' + p.steps.length + ' steps.' }));
+      app.appendChild(el('p', { class: 'muted small', text: 'Exploring. Nothing is started and nobody has anything to do. ' + p.steps.length + ' steps.' }));
     }
 
     // It opens on the signed-in person's own steps. Everyone's steps, or anyone else's, are one tap away.
@@ -1357,14 +1357,19 @@
         } })
       ]));
     } else {
-      var start = el('button', { class: 'btn', text: HUB.playbook.open ? 'Start this Playbook for the family' : 'Start it (only you can see it for now)' });
+      // Exploring is free. Only Go starts it for real, and it asks twice in plain words.
+      var start = el('button', { class: 'btn go', text: '▶ Go: this is happening' });
       start.addEventListener('click', function () {
-        if (!confirm(HUB.playbook.open ? 'Start this Playbook? It shows on everyone\'s home screen, and anyone can tick steps.' : 'Start this Playbook? Only you will see it until you show the Playbook to the family.')) return;
+        if (!confirm('Only press Go if this has really happened: ' + scenTitle(scen) + '.\n\nIt goes on everyone\'s home screen with shared checkmarks.')) return;
+        if (!confirm('Start the Playbook for "' + scenTitle(scen) + '" now?')) return;
         start.disabled = true;
         call('playbookStart', [scen], function () { load(function () { playbookPath(scen); }); });
       });
-      app.appendChild(el('div', { class: 'row' }, [start]));
-      app.appendChild(el('p', { class: 'muted small', text: 'Starting it puts it on the home screen with shared checkmarks, so everyone sees what\'s done.' }));
+      app.appendChild(el('div', { class: 'card gocard' }, [
+        el('p', { class: 'muted small', text: "You're just exploring. Look around as much as you like; nothing happens and nobody is told." }),
+        el('p', { class: 'muted small', text: 'If this ever really happens, press Go. It shows on everyone\'s home screen and everyone can tick off steps.' }),
+        el('div', { class: 'row' }, [start])
+      ]));
     }
   }
 
