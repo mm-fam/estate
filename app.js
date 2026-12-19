@@ -209,12 +209,14 @@
     if (HUB.canUpload) quick.appendChild(el('button', { class: 'pill', onclick: function () { photo(); } }, ['📷 Send a photo']));
     quick.appendChild(el('button', { class: 'pill', onclick: function () { questions(); } }, ['? Ask',
       openQ ? el('span', { class: 'count', text: String(openQ) }) : null]));
+    if (HUB.playbook) quick.appendChild(el('button', { class: 'pill', onclick: function () { playbookHome(); } }, ['📘 Playbook']));
     if (HUB.isAdmin) {
       var n = adminBadgeCount();
       quick.appendChild(el('button', { class: 'pill admin', onclick: panel }, ['⚙ Panel',
         n ? el('span', { class: 'count alert', text: String(n) }) : null]));
     }
 
+    activeRuns().forEach(function (run) { app.appendChild(runBanner(run)); });
     app.appendChild(el('div', { class: 'card welcome' }, [el('h2', { text: greeting() }), box, quick]));
     JUST_SIGNED_IN = null;
     var below = el('div', { class: 'below' });
@@ -835,6 +837,23 @@
     var people = el('div', {}, [el('div', { class: 'muted', text: 'Loading…' })]);
     app.appendChild(people);
 
+    if (HUB.playbook) {
+      var pb = HUB.playbook, live = activeRuns();
+      app.appendChild(el('h3', { class: 'section', text: 'Playbook' }));
+      app.appendChild(el('div', { class: 'card' }, [
+        el('p', { text: pb.open ? 'Everyone signed in can see the Playbook.' : 'Only you can see the Playbook right now. The family sees nothing until you show it.' }),
+        el('p', { class: 'muted small', text: live.length ? live.length + ' in use now.' : 'None in use.' }),
+        el('div', { class: 'row' }, [
+          el('button', { class: 'btn ghost', text: 'Look at the paths', onclick: function () { playbookHome(); } }),
+          el('button', { class: 'btn ghost' + (pb.open ? ' danger' : ''), text: pb.open ? 'Hide it from the family' : 'Show it to the family', onclick: function (e) {
+            if (!confirm(pb.open ? 'Hide the Playbook from everyone but admins?' : 'Show the Playbook to everyone on the family list?')) return;
+            e.target.disabled = true;
+            call('adminPlaybookOpen', [!pb.open], function () { load(panel); });
+          } })
+        ])
+      ]));
+    }
+
     app.appendChild(el('h3', { class: 'section', text: 'Sign-ins' }));
     app.appendChild(el('div', { class: 'card' }, [
       el('p', { class: 'muted', text: 'Lost phone, or something feels off? End sign-ins here. People sign back in with a new emailed code.' }),
@@ -1007,6 +1026,290 @@
     }
   }
 
+
+  /* ---------- Playbook: what to do, in order, when something happens to Dad or Mom ----------
+     The steps live on the Playbook tab of the sheet; this code only arranges them. A scenario is
+     { dad, mom }, each 'ok', 'passed' or 'unable'. Steps carry tags in their When column; a step shows
+     when any of its tags fits the scenario, and its About column (Dad or Mom) when that person is affected. */
+  var PHASES = ['First 24 hours', 'First week', 'First 30 days', 'Later'];
+  var PB_TITLE = { passed: 'passed away', unable: "can't manage right now" };
+
+  function activeRuns() {
+    return HUB && HUB.playbook ? HUB.playbook.runs.filter(function (r) { return r.status === 'Active'; }) : [];
+  }
+  function runFor(scen) {
+    return activeRuns().filter(function (r) { return r.scenario.dad === scen.dad && r.scenario.mom === scen.mom; })[0] || null;
+  }
+  function names(list) { return list.length === 2 ? list[0] + ' and ' + list[1] : (list[0] || ''); }
+  function scenTitle(s) {
+    if (s.dad === s.mom) return 'Dad and Mom ' + PB_TITLE[s.dad];
+    var parts = [];
+    if (s.dad !== 'ok') parts.push('Dad ' + PB_TITLE[s.dad]);
+    if (s.mom !== 'ok') parts.push('Mom ' + PB_TITLE[s.mom]);
+    return parts.join(', ');
+  }
+  function scenFacts(s) {
+    var st = { Dad: s.dad, Mom: s.mom };
+    function who(v) { return ['Dad', 'Mom'].filter(function (n) { return st[n] === v; }); }
+    var passed = who('passed'), unable = who('unable'), ok = who('ok');
+    return {
+      passed: passed, unable: unable, ok: ok, affected: passed.concat(unable),
+      lead: ok.length === 1 ? ok[0] : (HUB.playbook.lead || 'the successor trustee'),
+      flags: {
+        always: true,
+        death: passed.length > 0,
+        survivor: passed.length === 1 && ok.length === 1,
+        last: passed.length === 2,
+        unable: unable.length > 0,
+        'spouse-agent': unable.length === 1 && ok.length === 1,
+        'kids-agent': unable.length > 0 && ok.length === 0,
+        'kids-trustee': ok.length === 0
+      }
+    };
+  }
+  function fill(text, f) {
+    return String(text || '')
+      .replace(/\{lead\}/g, f.lead).replace(/\{passed\}/g, names(f.passed) || 'your parent')
+      .replace(/\{unable\}/g, names(f.unable) || 'your parent').replace(/\{who\}/g, names(f.affected));
+  }
+
+  // The steps for one scenario, with names filled in, in order.
+  function pathFor(scen) {
+    var t = HUB.playbook.steps, f = scenFacts(scen);
+    function col(r, h) { var i = t.headers.indexOf(h); return i < 0 ? '' : String(r.cells[i] || '').trim(); }
+    var out = [];
+    t.rows.forEach(function (r) {
+      var id = col(r, 'Step id');
+      if (!id) return;
+      var tags = col(r, 'When').split(/[,\s]+/).filter(Boolean);
+      if (!tags.some(function (g) { return f.flags[g]; })) return;
+      var about = col(r, 'About');
+      if (about && f.affected.indexOf(about) < 0) return;
+      var phase = PHASES.indexOf(col(r, 'Phase'));
+      out.push({
+        id: id, phase: phase < 0 ? PHASES.length - 1 : phase, order: Number(col(r, 'Order')) || 999,
+        title: fill(col(r, 'Step'), f), who: fill(col(r, 'Who'), f), why: fill(col(r, 'Why this person'), f),
+        details: fill(col(r, 'Details'), f), contacts: contactRefs(col(r, 'Contacts'), f)
+      });
+    });
+    out.sort(function (a, b) { return a.phase - b.phase || a.order - b.order; });
+    return { steps: out, facts: f };
+  }
+  function whoList(who) {
+    return who.split(/,\s*|\s+and\s+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+
+  // "Tab: words" lines. {passed} and {unable} expand to one line per person.
+  function contactRefs(text, f) {
+    var out = [];
+    text.split(/\n|;/).forEach(function (line) {
+      var m = line.match(/^\s*([^:]+):\s*(.+?)\s*$/);
+      if (!m) return;
+      var list = [m[2]];
+      if (/\{passed\}/.test(m[2])) list = f.passed.map(function (n) { return m[2].replace(/\{passed\}/g, n); });
+      if (/\{unable\}/.test(m[2])) list = f.unable.map(function (n) { return m[2].replace(/\{unable\}/g, n); });
+      list.forEach(function (w) { out.push({ topic: m[1].trim(), words: fill(w, f) }); });
+    });
+    return out;
+  }
+  // The hub entries a reference points to: a match on the item's name, its Name or its Last 4 beats one anywhere.
+  function resolveRef(ref) {
+    var t = topicByName(ref.topic);
+    if (!t) return [];
+    var w = ref.words.toLowerCase();
+    var strong = t.headers.map(function (h, i) { return i === 0 || /^(name|last 4)/i.test(h) ? i : -1; }).filter(function (i) { return i >= 0; });
+    var best = 0, hits = [];
+    t.rows.forEach(function (r) {
+      var score = strong.some(function (i) { return String(r.cells[i] || '').toLowerCase().indexOf(w) >= 0; }) ? 3
+        : r.cells.join(' ').toLowerCase().indexOf(w) >= 0 ? 1 : 0;
+      if (!score) return;
+      if (score > best) { best = score; hits = []; }
+      if (score === best) hits.push(r);
+    });
+    return hits.map(function (r) { return { topic: t, row: r }; });
+  }
+  var PHONE = /(?:1-)?\(?\b\d{3}\)?[\s.-]?\d{3}-\d{4}\b/g;
+  function phonesIn(t, r) {
+    var pi = t.headers.map(function (h, i) { return /phone/i.test(h) ? i : -1; }).filter(function (i) { return i >= 0; });
+    var text = (pi.length ? pi.map(function (i) { return r.cells[i]; }) : r.cells.slice(1)).join(' ');
+    return (String(text).match(PHONE) || []).slice(0, 2);
+  }
+  function contactCard(hit, backTo) {
+    var t = hit.topic, r = hit.row, ni = t.headers.indexOf('Name');
+    var name = ni > 0 && r.cells[ni] ? String(r.cells[ni]) : '';
+    var kids = [el('div', {}, [el('b', { text: r.cells[0] || '' }), name ? el('span', { class: 'muted', text: ' · ' + name }) : null])];
+    var row = el('div', { class: 'links' });
+    phonesIn(t, r).forEach(function (p) {
+      row.appendChild(el('a', { class: 'btn ghost small', href: 'tel:' + p.replace(/[^\d]/g, ''), text: '📞 ' + p }));
+    });
+    row.appendChild(el('button', { class: 'btn ghost small', type: 'button', text: 'Open', onclick: function () {
+      clear();
+      app.appendChild(back(backTo));
+      app.appendChild(el('div', { class: 'muted small', text: t.name }));
+      app.appendChild(itemCard(t, r));
+    } }));
+    kids.push(row);
+    return el('div', { class: 'contact' }, kids);
+  }
+
+  function attorney() {
+    var t = topicByName('People and roles');
+    var r = t && t.rows.filter(function (x) { return /estate attorney/i.test(x.cells[0]); })[0];
+    var ni = t ? t.headers.indexOf('Name') : -1;
+    return r && ni > 0 && r.cells[ni] ? String(r.cells[ni]).split(',').pop().trim() : 'the estate attorney';
+  }
+
+  // A card on home for each Playbook in use.
+  function runBanner(run) {
+    var p = pathFor(run.scenario), done = p.steps.filter(function (s) { return run.checks[s.id]; }).length;
+    return el('button', { class: 'card banner', onclick: function () { playbookPath(run.scenario); } }, [
+      el('div', { class: 'small', text: '📘 Playbook in use' }),
+      el('b', { text: run.title || scenTitle(run.scenario) }),
+      el('div', { class: 'small', text: done + ' of ' + p.steps.length + ' steps done ›' })
+    ]);
+  }
+
+  // Start: who is it about?
+  function playbookHome() {
+    clear();
+    app.appendChild(back(home));
+    app.appendChild(el('h2', { text: 'Playbook' }));
+    if (!HUB.playbook.open) app.appendChild(el('div', { class: 'notice', text: 'Only you can see this. Look through each path, then show it to the family from the control panel.' }));
+    app.appendChild(el('p', { class: 'muted', text: 'What to do, and who does it, if something happens to Dad or Mom. Two taps and you have the steps in order.' }));
+    activeRuns().forEach(function (run) { app.appendChild(runBanner(run)); });
+    app.appendChild(el('h3', { class: 'section', text: 'Who is it about?' }));
+    app.appendChild(el('div', { class: 'grid three' }, ['Dad', 'Mom', 'Both'].map(function (w) {
+      return el('button', { class: 'tile big', onclick: function () { pbWhat(w); } }, [el('div', { text: w === 'Both' ? 'Dad and Mom' : w })]);
+    })));
+  }
+
+  // Then: what happened?
+  function pbWhat(who) {
+    clear();
+    app.appendChild(back(playbookHome));
+    app.appendChild(el('h2', { text: 'What happened?' }));
+    var choices;
+    if (who === 'Both') choices = [
+      ['Both passed away', { dad: 'passed', mom: 'passed' }],
+      ["Both can't manage right now", 'In the hospital, or can\'t handle their affairs', { dad: 'unable', mom: 'unable' }],
+      ["One passed away, the other can't manage", null]
+    ];
+    else {
+      var me = who === 'Dad' ? 'dad' : 'mom';
+      choices = [['Passed away', mk(me, 'passed')],
+        ["Can't manage right now", 'In the hospital, or can\'t handle money or decisions', mk(me, 'unable')]];
+    }
+    function mk(k, v) { var s = { dad: 'ok', mom: 'ok' }; s[k] = v; return s; }
+    var grid = el('div', { class: 'grid two' });
+    choices.forEach(function (c) {
+      var scen = c[c.length - 1], note = c.length === 3 ? c[1] : '';
+      grid.appendChild(el('button', { class: 'tile big', onclick: function () { if (scen) playbookPath(scen); else pbWhichPassed(); } },
+        [el('div', { text: c[0] }), note ? el('div', { class: 'n', text: note }) : null]));
+    });
+    app.appendChild(grid);
+  }
+  function pbWhichPassed() {
+    clear();
+    app.appendChild(back(function () { pbWhat('Both'); }));
+    app.appendChild(el('h2', { text: 'Who passed away?' }));
+    app.appendChild(el('div', { class: 'grid two' }, [
+      el('button', { class: 'tile big', onclick: function () { playbookPath({ dad: 'passed', mom: 'unable' }); } }, [el('div', { text: 'Dad' }), el('div', { class: 'n', text: "and Mom can't manage" })]),
+      el('button', { class: 'tile big', onclick: function () { playbookPath({ dad: 'unable', mom: 'passed' }); } }, [el('div', { text: 'Mom' }), el('div', { class: 'n', text: "and Dad can't manage" })])
+    ]));
+  }
+
+  var PB_WHO = '';   // the person filter on the path screen
+  // The path: steps in order. When it's in use, every step has a shared checkmark.
+  function playbookPath(scen) {
+    clear();
+    var run = runFor(scen), p = pathFor(scen), f = p.facts;
+    app.appendChild(back(playbookHome));
+    app.appendChild(el('h2', { text: scenTitle(scen) }));
+    app.appendChild(el('p', { class: 'muted', text: f.ok.length === 1 ? f.lead + ' is in charge. Everyone helps.' : f.lead + ' leads, as the family papers name. Everyone helps.' }));
+    app.appendChild(el('div', { class: 'notice small', text: 'General guidance to help the family, not legal advice. Legal questions go to ' + attorney() + '.' }));
+
+    if (run) {
+      var done = p.steps.filter(function (s) { return run.checks[s.id]; }).length;
+      var bar = el('span');
+      bar.style.width = Math.round(100 * done / Math.max(1, p.steps.length)) + '%';   // CSSOM, so the CSP allows it
+      app.appendChild(el('div', { class: 'progress' }, [bar]));
+      app.appendChild(el('p', { class: 'muted small', text: done + ' of ' + p.steps.length + ' done · started ' + (run.started || '') + (run.startedBy ? ' by ' + run.startedBy : '') }));
+    } else {
+      app.appendChild(el('p', { class: 'muted small', text: 'Preview. Nothing is started. ' + p.steps.length + ' steps.' }));
+    }
+
+    // Tap a name to see only that person's steps.
+    var people = [];
+    p.steps.forEach(function (s) { whoList(s.who).forEach(function (n) { if (people.indexOf(n) < 0 && !/^whoever/i.test(n)) people.push(n); }); });
+    if (PB_WHO && people.indexOf(PB_WHO) < 0) PB_WHO = '';
+    app.appendChild(chips(['Everyone'].concat(people), [PB_WHO || 'Everyone'], false, function (sel) {
+      PB_WHO = sel[0] && sel[0] !== 'Everyone' ? sel[0] : ''; playbookPath(scen);
+    }));
+
+    var shown = p.steps.filter(function (s) { return !PB_WHO || whoList(s.who).indexOf(PB_WHO) >= 0; });
+    var n = 0, phase = -1;
+    shown.forEach(function (s) {
+      if (s.phase !== phase) { phase = s.phase; app.appendChild(el('h3', { class: 'section', text: PHASES[phase] })); }
+      n++;
+      app.appendChild(stepCard(s, n, run, scen));
+    });
+
+    if (run) {
+      if (HUB.isAdmin) app.appendChild(el('div', { class: 'row' }, [
+        el('button', { class: 'btn ghost small', text: 'Clear all checkmarks', onclick: function (e) {
+          if (!confirm('Clear every checkmark on this Playbook?')) return;
+          e.target.disabled = true;
+          call('playbookClear', [run.id], function () { load(function () { playbookPath(scen); }); });
+        } }),
+        el('button', { class: 'btn ghost small danger', text: 'Close this Playbook', onclick: function (e) {
+          if (!confirm('Close this Playbook? It leaves the home screen. Checkmarks are kept in the sheet.')) return;
+          e.target.disabled = true;
+          call('playbookClose', [run.id], function () { load(playbookHome); });
+        } })
+      ]));
+    } else {
+      var start = el('button', { class: 'btn', text: HUB.playbook.open ? 'Start this Playbook for the family' : 'Start it (only you can see it for now)' });
+      start.addEventListener('click', function () {
+        if (!confirm(HUB.playbook.open ? 'Start this Playbook? It shows on everyone\'s home screen, and anyone can tick steps.' : 'Start this Playbook? Only you will see it until you show the Playbook to the family.')) return;
+        start.disabled = true;
+        call('playbookStart', [scen], function () { load(function () { playbookPath(scen); }); });
+      });
+      app.appendChild(el('div', { class: 'row' }, [start]));
+      app.appendChild(el('p', { class: 'muted small', text: 'Starting it puts it on the home screen with shared checkmarks, so everyone sees what\'s done.' }));
+    }
+  }
+
+  function stepCard(s, n, run, scen) {
+    var check = run && run.checks[s.id];
+    var card = el('div', { class: 'card step' + (check ? ' done' : '') });
+    var head = el('div', { class: 'stephead' });
+    if (run) {
+      var box = el('button', { class: 'tick' + (check ? ' on' : ''), type: 'button', 'aria-pressed': check ? 'true' : 'false',
+        'aria-label': check ? 'Mark not done' : 'Mark done', text: check ? '✓' : '' });
+      box.addEventListener('click', function () {
+        box.disabled = true;
+        call('playbookCheck', [run.id, s.id, !check], function (checks) { run.checks = checks; playbookPath(scen); },
+          function (m) { box.disabled = false; alertBox(m); });
+      });
+      head.appendChild(box);
+    } else {
+      head.appendChild(el('span', { class: 'num', text: String(n) }));
+    }
+    head.appendChild(el('div', { class: 'grow' }, [el('h3', { text: s.title }), el('span', { class: 'badge who', text: s.who })]));
+    card.appendChild(head);
+    if (check) card.appendChild(el('div', { class: 'muted small', text: 'Done by ' + check.by + ' · ' + check.at }));
+    if (s.details) card.appendChild(el('div', { class: 'kv', text: s.details }));
+    var seen = {};
+    s.contacts.forEach(function (ref) {
+      resolveRef(ref).slice(0, 3).forEach(function (hit) {
+        var k = hit.topic.name + '#' + hit.row.row;
+        if (seen[k]) return; seen[k] = 1;
+        card.appendChild(contactCard(hit, function () { playbookPath(scen); }));
+      });
+    });
+    if (s.why) card.appendChild(el('div', { class: 'muted small why', text: 'Why: ' + s.why }));
+    return card;
+  }
 
   document.getElementById('home').addEventListener('click', function () { if (HUB) load(home); });
   document.getElementById('out').addEventListener('click', function () {

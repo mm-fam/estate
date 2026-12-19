@@ -103,3 +103,22 @@ button.more { background:none; border:0; color:var(--accent); font:inherit; font
   details.history[open] > summary::before { content:'▾ '; }
   details.history[open] > summary { margin-bottom:12px; }
   .card.fordad { border-left:4px solid var(--accent); }
+
+/* Playbook */
+.card.banner { display:block; width:100%; text-align:left; font:inherit; color:#fff; background:var(--accent); border-color:var(--accent); cursor:pointer; }
+.card.banner b { display:block; font-size:17px; margin:2px 0; }
+.progress { height:8px; background:#e6ebf1; border-radius:999px; overflow:hidden; margin:4px 0 6px; }
+.progress span { display:block; height:100%; background:#2e7d4f; }
+.step .stephead { display:flex; gap:12px; align-items:flex-start; }
+.step .grow { flex:1; }
+.step h3 { display:inline; margin-right:4px; }
+.step .num { flex:none; width:28px; height:28px; border-radius:50%; background:#eef2f6; color:var(--muted); display:inline-flex; align-items:center; justify-content:center; font-size:14px; font-weight:600; }
+.step .tick { flex:none; width:32px; height:32px; border-radius:8px; border:2px solid var(--accent); background:#fff; color:#fff; font-size:18px; line-height:1; cursor:pointer; padding:0; }
+.step .tick.on { background:#2e7d4f; border-color:#2e7d4f; }
+.step.done h3 { text-decoration:line-through; color:var(--muted); }
+.badge.who { background:#e8eef6; color:var(--accent); margin-left:0; }
+.step .kv { margin-top:8px; }
+.step .why { margin-top:8px; }
+.contact { border-top:1px solid var(--line); margin-top:10px; padding-top:8px; }
+.contact .links { display:flex; flex-wrap:wrap; gap:8px; margin-top:6px; }
+.notice.small { font-size:13px; }
