@@ -291,7 +291,7 @@
     var t = topicByName(h.topic);
     var card = el('div', { class: 'card hit' });
     function brief() {
-      var shown = Object.keys(h.fields).map(Number).filter(function (i) { return i > 0; })
+      var shown = Object.keys(h.fields).map(Number).filter(function (i) { return i > 0 && !(hasScan(t, h.row) && h.cells[i] === DOC_MARK); })
         .sort(function (a, b) { return h.fields[b] - h.fields[a]; }).slice(0, 3);
       var filled = h.cells.filter(function (c, i) { return i > 0 && String(c || '').trim(); }).length;
       card.replaceChildren(
@@ -300,15 +300,17 @@
       shown.forEach(function (i) {
         card.appendChild(el('div', { class: 'kv' }, [el('b', { text: (h.headers[i] || '') + ': ' }), marked(String(h.cells[i]), terms)]));
       });
+      if (hasScan(t, h.row)) card.appendChild(el('div', { class: 'row' }, [docButton(t, h.row, h.cells[0], home, true)]));
       if (filled > shown.length) card.appendChild(el('button', { class: 'more', type: 'button', text: 'Show everything', onclick: full }));
     }
     function full() {
       card.replaceChildren(el('div', { class: 'muted small', text: h.topic }), el('h3', {}, [marked(h.cells[0] || '(untitled)', terms)]));
       h.headers.forEach(function (hd, i) {
-        if (i === 0 || !hd || !String(h.cells[i] || '').trim()) return;
+        if (i === 0 || !hd || !String(h.cells[i] || '').trim() || (hasScan(t, h.row) && h.cells[i] === DOC_MARK)) return;
         card.appendChild(el('div', { class: 'kv' }, [el('b', { text: hd + ': ' }), marked(String(h.cells[i]), terms)]));
       });
       card.appendChild(el('div', { class: 'row' }, [
+        hasScan(t, h.row) ? docButton(t, h.row, h.cells[0], home, true) : null,
         el('button', { class: 'btn ghost small', text: 'Update this', onclick: function () { draft = newDraft(); draft.topic = t.name; pickItem(h.row); } }),
         el('button', { class: 'btn ghost small', text: 'Ask about this', onclick: function () { questions(t.name, h.cells[0] || ''); } }),
         el('button', { class: 'more', type: 'button', text: 'Show less', onclick: brief })
@@ -318,12 +320,43 @@
     return card;
   }
 
-  function itemCard(t, r) {
+  /* ---------- Scanned documents ---------- */
+  // The server swaps each Drive link for this label and lists the rows that have a scan.
+  var DOC_MARK = 'Scanned copy';
+  function hasScan(t, row) { return !!(t && t.scans && t.scans.indexOf(row) >= 0); }
+  function isMark(t, r, i) { return hasScan(t, r.row) && r.cells[i] === DOC_MARK; }
+  function docButton(t, row, title, backTo, small) {
+    return el('button', { class: 'btn' + (small ? ' small' : ''), type: 'button', text: '📄 View document', onclick: function () { viewDoc(t.name, row, title, backTo); } });
+  }
+
+  // Opens the scan inside the app. The server sends the file only to signed-in family.
+  function viewDoc(topicName, row, title, backTo) {
+    clear();
+    app.appendChild(back(backTo));
+    app.appendChild(el('h2', { text: title || 'Document' }));
+    var status = el('p', { class: 'muted', text: 'Opening…' });
+    var pages = el('div', { class: 'docview' });
+    var tools = el('div', { class: 'row' });
+    app.appendChild(status); app.appendChild(tools); app.appendChild(pages);
+    call('getDocument', [topicName, row], function (d) {
+      var ext = d.type === 'application/pdf' ? '.pdf' : '.' + d.type.split('/')[1];
+      tools.appendChild(el('a', { class: 'btn ghost small', href: EstateViewer.fileUrl(d.data, d.type),
+        download: String(d.name || 'document').replace(/[^\w ()'-]+/g, '').trim() + ext, text: 'Save a copy' }));
+      EstateViewer.render(pages, d.data, d.type, function (n, total) {
+        status.textContent = total > 1 ? 'Page ' + n + ' of ' + total + (n < total ? '…' : '') : '';
+      }).then(function (total) {
+        status.textContent = total > 1 ? total + ' pages. Pinch to zoom.' : 'Pinch to zoom.';
+      }, function (e) { status.textContent = ''; alertBox(errText(e)); });
+    }, function (m) { status.textContent = ''; alertBox(m); });
+  }
+
+  function itemCard(t, r, backTo) {
     var kids = [el('h3', { text: r.cells[0] || '(untitled)' })];
     t.headers.forEach(function (h, i) {
-      if (i === 0 || !h || !String(r.cells[i] || '').trim()) return;
+      if (i === 0 || !h || !String(r.cells[i] || '').trim() || isMark(t, r, i)) return;
       kids.push(el('div', { class: 'kv' }, [el('b', { text: h + ': ' }), String(r.cells[i])]));
     });
+    if (hasScan(t, r.row)) kids.push(el('div', { class: 'row' }, [docButton(t, r.row, r.cells[0], backTo || function () { topic(t.name); })]));
     kids.push(el('div', { class: 'row' }, [
       el('button', { class: 'btn ghost small', text: 'Update this', onclick: function () { draft = newDraft(); draft.topic = t.name; pickItem(r.row); } }),
       el('button', { class: 'btn ghost small', text: 'Ask about this', onclick: function () { questions(t.name, r.cells[0] || ''); } })
@@ -1074,13 +1107,23 @@
   }
 
   // The steps for one scenario, with names filled in, in order.
+  // Settings live on the Playbook tab in a row whose id starts with "_": "Parents who use the app" lists
+  // the parents who sign in. When a parent who doesn't has the say, the Helper column names who does the
+  // step with them. With no such row, every parent is taken to use the app.
+  function appParents(t) {
+    var si = t.headers.indexOf('Step'), wi = t.headers.indexOf('Who');
+    var r = t.rows.filter(function (x) { return /^_/.test(String(x.cells[0] || '')) && /use the app/i.test(String(x.cells[si] || '')); })[0];
+    return r ? whoList(String(r.cells[wi] || '')) : ['Dad', 'Mom'];
+  }
   function pathFor(scen) {
     var t = HUB.playbook.steps, f = scenFacts(scen);
     function col(r, h) { var i = t.headers.indexOf(h); return i < 0 ? '' : String(r.cells[i] || '').trim(); }
+    var parentLeads = f.ok.length === 1, leadUsesApp = !parentLeads || appParents(t).indexOf(f.lead) >= 0;
+    f.withLead = !leadUsesApp;
     var out = [];
     t.rows.forEach(function (r) {
       var id = col(r, 'Step id');
-      if (!id) return;
+      if (!id || id.charAt(0) === '_') return;
       var tags = col(r, 'When').split(/[,\s]+/).filter(Boolean);
       if (!tags.some(function (g) { return f.flags[g]; })) return;
       var about = col(r, 'About');
@@ -1088,15 +1131,34 @@
       var phase = PHASES.indexOf(col(r, 'Phase'));
       out.push({
         id: id, phase: phase < 0 ? PHASES.length - 1 : phase, order: Number(col(r, 'Order')) || 999,
-        title: fill(col(r, 'Step'), f), who: fill(col(r, 'Who'), f), why: fill(col(r, 'Why this person'), f),
+        title: fill(col(r, 'Step'), f), who: whoFor(col(r, 'Who'), col(r, 'Helper')), why: fill(col(r, 'Why this person'), f),
+        withLead: !leadUsesApp && /\{lead\}/.test(col(r, 'Who')),
         details: fill(col(r, 'Details'), f), contacts: contactRefs(col(r, 'Contacts'), f)
       });
     });
+    // A parent who doesn't use the app still has the say; the helper does the step with them.
+    function whoFor(who, helper) {
+      if (leadUsesApp || !/\{lead\}/.test(who)) return fill(who, f);
+      return (helper || HUB.playbook.lead || 'The family') + ' (with ' + f.lead + ')';
+    }
     out.sort(function (a, b) { return a.phase - b.phase || a.order - b.order; });
     return { steps: out, facts: f };
   }
   function whoList(who) {
-    return who.split(/,\s*|\s+and\s+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    return String(who).replace(/\s*\([^)]*\)/g, '').split(/,\s*|\s+and\s+/).map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+  // Who the signed-in person is, as the steps name people. A shared parents' account ("Dad+Mom") is both.
+  function myNames() {
+    return String(HUB.user.name || HUB.user.firstName || '').split(/\s*(?:\+|&|\/|,|\band\b)\s*/)
+      .map(function (x) { return x.trim().split(/\s+/)[0]; }).filter(Boolean);
+  }
+  // A step is someone's when it names them; "Whoever is there" steps belong to everyone.
+  function stepFor(s, names) {
+    var w = whoList(s.who);
+    return /^whoever/i.test(s.who) || w.some(function (n) { return names.indexOf(n) >= 0; });
+  }
+  function nextFor(steps, names, run) {
+    return steps.filter(function (s) { return stepFor(s, names) && !(run && run.checks[s.id]); })[0] || null;
   }
 
   // "Tab: words" lines. {passed} and {unable} expand to one line per person.
@@ -1142,11 +1204,15 @@
     phonesIn(t, r).forEach(function (p) {
       row.appendChild(el('a', { class: 'btn ghost small', href: 'tel:' + p.replace(/[^\d]/g, ''), text: '📞 ' + p }));
     });
+    if (hasScan(t, r.row)) row.appendChild(docButton(t, r.row, r.cells[0], backTo, true));
     row.appendChild(el('button', { class: 'btn ghost small', type: 'button', text: 'Open', onclick: function () {
-      clear();
-      app.appendChild(back(backTo));
-      app.appendChild(el('div', { class: 'muted small', text: t.name }));
-      app.appendChild(itemCard(t, r));
+      function again() {
+        clear();
+        app.appendChild(back(backTo));
+        app.appendChild(el('div', { class: 'muted small', text: t.name }));
+        app.appendChild(itemCard(t, r, again));
+      }
+      again();
     } }));
     kids.push(row);
     return el('div', { class: 'contact' }, kids);
@@ -1162,15 +1228,18 @@
   // A card on home for each Playbook in use.
   function runBanner(run) {
     var p = pathFor(run.scenario), done = p.steps.filter(function (s) { return run.checks[s.id]; }).length;
-    return el('button', { class: 'card banner', onclick: function () { playbookPath(run.scenario); } }, [
-      el('div', { class: 'small', text: '📘 Playbook in use' }),
-      el('b', { text: run.title || scenTitle(run.scenario) }),
-      el('div', { class: 'small', text: done + ' of ' + p.steps.length + ' steps done ›' })
+    var me = myNames(), mine = p.steps.filter(function (s) { return stepFor(s, me); });
+    var left = mine.filter(function (s) { return !run.checks[s.id]; }), nx = left[0];
+    return el('button', { class: 'card banner', onclick: function () { PB_VIEW = null; playbookPath(run.scenario); } }, [
+      el('div', { class: 'small', text: '📘 Playbook in use · ' + (run.title || scenTitle(run.scenario)) }),
+      el('b', { text: nx ? 'Your next step: ' + nx.title : mine.length ? 'Your steps are all done' : 'See the steps' }),
+      el('div', { class: 'small', text: (mine.length ? left.length + ' of your ' + mine.length + ' steps left · ' : '') + done + ' of ' + p.steps.length + ' done overall ›' })
     ]);
   }
 
   // Start: who is it about?
   function playbookHome() {
+    PB_VIEW = null;
     clear();
     app.appendChild(back(home));
     app.appendChild(el('h2', { text: 'Playbook' }));
@@ -1218,14 +1287,15 @@
     ]));
   }
 
-  var PB_WHO = '';   // the person filter on the path screen
+  var PB_VIEW = null;   // whose steps the path shows: null = the signed-in person's, '' = everyone's, or a name
   // The path: steps in order. When it's in use, every step has a shared checkmark.
   function playbookPath(scen) {
     clear();
     var run = runFor(scen), p = pathFor(scen), f = p.facts;
     app.appendChild(back(playbookHome));
     app.appendChild(el('h2', { text: scenTitle(scen) }));
-    app.appendChild(el('p', { class: 'muted', text: f.ok.length === 1 ? f.lead + ' is in charge. Everyone helps.' : f.lead + ' leads, as the family papers name. Everyone helps.' }));
+    app.appendChild(el('p', { class: 'muted', text: f.withLead ? f.lead + ' has the say. The family does these steps together with ' + f.lead + '.'
+      : f.ok.length === 1 ? f.lead + ' is in charge. Everyone helps.' : f.lead + ' leads, as the family papers name. Everyone helps.' }));
     app.appendChild(el('div', { class: 'notice small', text: 'General guidance to help the family, not legal advice. Legal questions go to ' + attorney() + '.' }));
 
     if (run) {
@@ -1238,21 +1308,39 @@
       app.appendChild(el('p', { class: 'muted small', text: 'Preview. Nothing is started. ' + p.steps.length + ' steps.' }));
     }
 
-    // Tap a name to see only that person's steps.
+    // It opens on the signed-in person's own steps. Everyone's steps, or anyone else's, are one tap away.
+    var me = myNames();
     var people = [];
-    p.steps.forEach(function (s) { whoList(s.who).forEach(function (n) { if (people.indexOf(n) < 0 && !/^whoever/i.test(n)) people.push(n); }); });
-    if (PB_WHO && people.indexOf(PB_WHO) < 0) PB_WHO = '';
-    app.appendChild(chips(['Everyone'].concat(people), [PB_WHO || 'Everyone'], false, function (sel) {
-      PB_WHO = sel[0] && sel[0] !== 'Everyone' ? sel[0] : ''; playbookPath(scen);
+    p.steps.forEach(function (s) { whoList(s.who).forEach(function (n) { if (people.indexOf(n) < 0 && !/^whoever/i.test(n) && me.indexOf(n) < 0) people.push(n); }); });
+    var haveMine = p.steps.some(function (s) { return stepFor(s, me) && !/^whoever/i.test(s.who); });
+    var view = PB_VIEW === null ? (haveMine ? 'me' : '') : PB_VIEW;
+    if (view && view !== 'me' && people.indexOf(view) < 0) view = haveMine ? 'me' : '';
+    if (view === 'me' && !haveMine) view = '';
+    var YOURS = 'Your steps', ALL = 'Everyone';
+    var labels = (haveMine ? [YOURS] : []).concat([ALL]).concat(people.map(function (n) { return HUB.isAdmin ? 'As ' + n : n; }));
+    var current = view === 'me' ? YOURS : !view ? ALL : (HUB.isAdmin ? 'As ' + view : view);
+    app.appendChild(chips(labels, [current], false, function (sel) {
+      var l = sel[0] || current;
+      PB_VIEW = l === YOURS ? 'me' : l === ALL ? '' : l.replace(/^As /, '');
+      playbookPath(scen);
     }));
 
-    var shown = p.steps.filter(function (s) { return !PB_WHO || whoList(s.who).indexOf(PB_WHO) >= 0; });
+    var names = view === 'me' ? me : view ? [view] : null;
+    var shown = names ? p.steps.filter(function (s) { return stepFor(s, names); }) : p.steps;
+    var nx = names ? nextFor(p.steps, names, run) : null;
+    if (names) {
+      var whose = view === 'me' ? 'Your' : view + "'s";
+      var left = shown.filter(function (s) { return !(run && run.checks[s.id]); }).length;
+      app.appendChild(el('p', { class: 'muted small', text: whose + ' steps: ' + shown.length + (run ? ', ' + left + ' left' : '') +
+        '. Steps for "whoever is there" show for everyone.' + (view !== 'me' && HUB.isAdmin ? ' This is what ' + view + ' sees.' : '') }));
+    }
     var n = 0, phase = -1;
     shown.forEach(function (s) {
       if (s.phase !== phase) { phase = s.phase; app.appendChild(el('h3', { class: 'section', text: PHASES[phase] })); }
       n++;
-      app.appendChild(stepCard(s, n, run, scen));
+      app.appendChild(stepCard(s, n, run, scen, nx === s));
     });
+    if (names && !shown.length) app.appendChild(el('p', { class: 'muted', text: 'No steps for ' + (view === 'me' ? 'you' : view) + ' in this one.' }));
 
     if (run) {
       if (HUB.isAdmin) app.appendChild(el('div', { class: 'row' }, [
@@ -1279,9 +1367,11 @@
     }
   }
 
-  function stepCard(s, n, run, scen) {
+  function p_lead(s) { var m = s.who.match(/\(with ([^)]+)\)/); return m ? m[1] + ' decides. You make the calls and handle the paperwork together.' : ''; }
+  function stepCard(s, n, run, scen, isNext) {
     var check = run && run.checks[s.id];
-    var card = el('div', { class: 'card step' + (check ? ' done' : '') });
+    var card = el('div', { class: 'card step' + (check ? ' done' : '') + (isNext ? ' next' : '') });
+    if (isNext) card.appendChild(el('div', { class: 'upnext', text: 'Up next' }));
     var head = el('div', { class: 'stephead' });
     if (run) {
       var box = el('button', { class: 'tick' + (check ? ' on' : ''), type: 'button', 'aria-pressed': check ? 'true' : 'false',
@@ -1298,6 +1388,7 @@
     head.appendChild(el('div', { class: 'grow' }, [el('h3', { text: s.title }), el('span', { class: 'badge who', text: s.who })]));
     card.appendChild(head);
     if (check) card.appendChild(el('div', { class: 'muted small', text: 'Done by ' + check.by + ' · ' + check.at }));
+    if (s.withLead) card.appendChild(el('div', { class: 'muted small', text: p_lead(s) }));
     if (s.details) card.appendChild(el('div', { class: 'kv', text: s.details }));
     var seen = {};
     s.contacts.forEach(function (ref) {
