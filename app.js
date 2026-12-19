@@ -1244,7 +1244,8 @@
     app.appendChild(back(home));
     app.appendChild(el('h2', { text: 'Playbook' }));
     if (!HUB.playbook.open) app.appendChild(el('div', { class: 'notice', text: 'Only you can see this. Look through each path, then show it to the family from the control panel.' }));
-    app.appendChild(el('p', { class: 'muted', text: 'What to do, and who does it, if something happens to Dad or Mom. Two taps and you have the steps in order.' }));
+    app.appendChild(el('p', { class: 'muted', text: activeRuns().length ? 'What to do, and who does it, if something happens to Dad or Mom. Two taps and you have the steps in order.'
+      : "There's nothing to do here today. It's ready if it's ever needed: two taps show who does what, in order, if something happens to Dad or Mom." }));
     activeRuns().forEach(function (run) { app.appendChild(runBanner(run)); });
     app.appendChild(el('h3', { class: 'section', text: 'Who is it about?' }));
     app.appendChild(el('div', { class: 'grid three' }, ['Dad', 'Mom', 'Both'].map(function (w) {
@@ -1305,7 +1306,7 @@
       app.appendChild(el('div', { class: 'progress' }, [bar]));
       app.appendChild(el('p', { class: 'muted small', text: done + ' of ' + p.steps.length + ' done · started ' + (run.started || '') + (run.startedBy ? ' by ' + run.startedBy : '') }));
     } else {
-      app.appendChild(el('p', { class: 'muted small', text: 'Preview. Nothing is started. ' + p.steps.length + ' steps.' }));
+      app.appendChild(el('p', { class: 'muted small', text: 'Just a look ahead. Nothing is started and nobody has anything to do. ' + p.steps.length + ' steps.' }));
     }
 
     // It opens on the signed-in person's own steps. Everyone's steps, or anyone else's, are one tap away.
@@ -1327,7 +1328,7 @@
 
     var names = view === 'me' ? me : view ? [view] : null;
     var shown = names ? p.steps.filter(function (s) { return stepFor(s, names); }) : p.steps;
-    var nx = names ? nextFor(p.steps, names, run) : null;
+    var nx = names && run ? nextFor(p.steps, names, run) : null;   // "Up next" only while it's in use
     if (names) {
       var whose = view === 'me' ? 'Your' : view + "'s";
       var left = shown.filter(function (s) { return !(run && run.checks[s.id]); }).length;
